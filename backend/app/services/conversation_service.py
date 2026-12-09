@@ -38,6 +38,7 @@ class ConversationService:
 
     STEPS_ORDER = [
         "IDENTITY_CHECK",
+        "CAREGIVER_VERIFICATION",
         "LANGUAGE_CHECK",
         "WELLBEING",
         "SYMPTOMS_PAIN",
@@ -48,6 +49,20 @@ class ConversationService:
         "LIFESTYLE_HYDRATION",
         "APPOINTMENT",
         "WRAP_UP"
+    ]
+
+    REPEAT_TRIGGERS = [
+        "repeat", "say again", "pardon", "again please", "once more", "did not hear", "didn't hear",
+        "फिर से", "दोबारा", "फिर बोलिए", "फिरे पूछिए", "समझ नहीं आया",
+        "पुन्हा सांगा", "पुन्हा विचारा", "परत सांगा", "परत विचारा", "नीट ऐकू आलं नाही", "नीट ऐकू आले नाही",
+    ]
+
+    CAREGIVER_SPEAKER_TERMS = [
+        "mother", "mom", "father", "dad", "wife", "husband", "spouse", "son", "daughter",
+        "brother", "sister", "caregiver", "caretaker", "guardian", "family member",
+        "आई", "बाबा", "मुलगा", "मुलगी", "पती", "पत्नी", "भाऊ", "बहीण", "काळजीवाहक",
+        "माँ", "माता", "पिता", "बेटा", "बेटी", "पति", "पत्नी", "देखभालकर्ता",
+        "aai", "baba", "mummy", "papa", "maji", "tichi aai", "tyachi aai",
     ]
 
     @classmethod
@@ -108,16 +123,99 @@ class ConversationService:
         prompt = LanguageService.get_prompt(
             "IDENTITY_VERIFICATION",
             lang=lang,
-            name=f"{patient.first_name} {patient.last_name}"
+            name=patient.first_name
         )
+        ctx = dict(session.resume_context or {})
+        ctx["last_agent_prompt"] = prompt
+        session.resume_context = ctx
+        db.commit()
         return prompt, "IDENTITY_CHECK"
+
+    @classmethod
+    def _save_and_return_turn(
+        cls,
+        db: Session,
+        session: CallSession,
+        patient: Patient,
+        current_step: str,
+        next_step: str,
+        agent_response_text: str,
+        user_speech: str,
+        lang: str,
+        turn_index: int,
+        input_method: str,
+        turn_extracted_data: Dict[str, Any],
+        resume_ctx: Dict[str, Any],
+        is_completed: bool = False,
+        disposition: Optional[str] = None,
+        is_red_flag: bool = False,
+        is_transferred: bool = False,
+        intent: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        resume_ctx["last_agent_prompt"] = agent_response_text
+        session.current_step_key = next_step
+        session.resume_context = resume_ctx
+        if is_completed:
+            session.status = "COMPLETED"
+            if disposition:
+                session.disposition = disposition
+            session.duration_seconds = max(10, (turn_index + 1) * 15)
+
+        normalized_input_method = "typed" if str(input_method).lower() == "typed" else "voice"
+        turn = CallTurn(
+            call_session_id=session.id,
+            turn_index=turn_index,
+            step_key=current_step,
+            agent_prompt=agent_response_text,
+            patient_audio_transcript=user_speech,
+            detected_language=lang,
+            intent=intent,
+            input_method=normalized_input_method,
+            extracted_entities=turn_extracted_data,
+            was_unanswered=False,
+        )
+        db.add(turn)
+        db.commit()
+
+        log_audit_event(
+            db=db,
+            event_type="CALL_TURN_COMPLETED",
+            actor_id="AI_COMPANION",
+            actor_role="SYSTEM",
+            resource="call_turn",
+            details={
+                "session_id": session.id,
+                "turn": turn_index,
+                "step": current_step,
+                "next_step": next_step,
+                "input_method": normalized_input_method,
+                "extracted": turn_extracted_data,
+            },
+            patient_id=patient.id,
+        )
+
+        return {
+            "session_id": session.id,
+            "turn_index": turn_index,
+            "step_key": current_step,
+            "next_step_key": next_step,
+            "agent_prompt_text": agent_response_text,
+            "language": lang,
+            "input_method": normalized_input_method,
+            "is_completed": is_completed,
+            "is_transferred": is_transferred,
+            "disposition": disposition if is_completed else None,
+            "is_red_flag": is_red_flag,
+            "extracted_data": turn_extracted_data,
+        }
 
     @classmethod
     def process_turn(
         cls,
         db: Session,
         session_id: str,
-        user_speech: str
+        user_speech: str,
+        input_method: str = "voice",
     ) -> Dict[str, Any]:
         session = db.get(CallSession, session_id)
         if not session:
@@ -127,6 +225,7 @@ class ConversationService:
         current_step = session.current_step_key
         resume_ctx = dict(session.resume_context or {})
         lang = session.language_used
+        turn_index = len(session.turns or [])
 
         # 1. Mid-conversation Language Switch (LN-03)
         new_lang = LanguageService.detect_language_switch_request(user_speech)
@@ -136,35 +235,62 @@ class ConversationService:
             patient.preferred_language = new_lang
             db.commit()
 
-        # 2. Transfer to Human Clinician Request (CV-07)
         speech_lower = user_speech.lower()
+
+        # 1.5 Repeat Question Handling (must preserve current step & prompt)
+        if any(phrase_matches(t, speech_lower) or t in speech_lower for t in cls.REPEAT_TRIGGERS):
+            last_prompt = resume_ctx.get("last_agent_prompt") or LanguageService.get_prompt(
+                "IDENTITY_VERIFICATION", lang=lang, name=patient.first_name
+            )
+            prefix = LanguageService.get_prompt("REPEAT_QUESTION_PREFIX", lang=lang)
+            repeated_prompt = f"{prefix} {last_prompt}".strip()
+            return cls._save_and_return_turn(
+                db=db,
+                session=session,
+                patient=patient,
+                current_step=current_step,
+                next_step=current_step,
+                agent_response_text=repeated_prompt,
+                user_speech=user_speech,
+                lang=lang,
+                turn_index=turn_index,
+                input_method=input_method,
+                turn_extracted_data={"action": "repeat_question"},
+                resume_ctx=resume_ctx,
+                intent="REPEAT_QUESTION",
+            )
+
+        # 2. Transfer to Human Clinician Request (CV-07)
         if any(term in speech_lower for term in [
             "speak to doctor", "talk to doctor", "talk to nurse", "connect me", "connect to", "human", "care team",
-            "doctor se baat", "nurse se baat", "doctorashi bola"
+            "doctor se baat", "nurse se baat", "doctorashi bola", "डॉक्टरांशी बोलायचं"
         ]):
             session.transferred_to_human = True
             session.transfer_reason = "Patient voice request"
-            session.status = "COMPLETED"
-            session.disposition = "PARTIAL"
-            db.commit()
-
             msg = LanguageService.get_prompt("TRANSFER_CALLBACK_LOGGED", lang=lang)
-            return {
-                "session_id": session.id,
-                "turn_index": len(session.turns or []),
-                "step_key": "TRANSFER",
-                "agent_prompt_text": msg,
-                "language": lang,
-                "is_completed": True,
-                "is_transferred": True,
-                "disposition": "PARTIAL",
-                "extracted_data": {"action": "human_transfer_requested"}
-            }
+            return cls._save_and_return_turn(
+                db=db,
+                session=session,
+                patient=patient,
+                current_step="TRANSFER",
+                next_step="TRANSFER",
+                agent_response_text=msg,
+                user_speech=user_speech,
+                lang=lang,
+                turn_index=turn_index,
+                input_method=input_method,
+                turn_extracted_data={"action": "human_transfer_requested"},
+                resume_ctx=resume_ctx,
+                is_completed=True,
+                disposition="PARTIAL",
+                is_transferred=True,
+                intent="HUMAN_TRANSFER",
+            )
 
         # 3. Check for Medication Dosage Guardrail (MD-07, KQ-03)
         if any(term in speech_lower for term in [
             "increase dose", "decrease dose", "change dose", "double the tablet",
-            "dosage badha do", "dawa badha do", "goli kami karu ka", "dosage change"
+            "dosage badha do", "dawa badha do", "goli kami karu ka", "dosage change", "गोळी बदलू का", "डोस बदलू"
         ]):
             declined_log = DeclinedQueryLog(
                 patient_id=patient.id,
@@ -175,25 +301,30 @@ class ConversationService:
                 standard_response_delivered="Standard dosage guardrail script delivered. Clinician callback queued."
             )
             db.add(declined_log)
-            db.commit()
+            db.flush()
 
             guardrail_prompt = LanguageService.get_prompt(
                 "MEDICATION_DOSAGE_GUARDRAIL",
                 lang=lang,
                 doctor_name=patient.treating_doctor_name or "your doctor"
             )
-            return {
-                "session_id": session.id,
-                "turn_index": len(session.turns or []),
-                "step_key": current_step,
-                "agent_prompt_text": guardrail_prompt,
-                "language": lang,
-                "is_completed": False,
-                "extracted_data": {"guardrail_triggered": "MD-07_DOSAGE_ROUTED"}
-            }
+            return cls._save_and_return_turn(
+                db=db,
+                session=session,
+                patient=patient,
+                current_step=current_step,
+                next_step=current_step,
+                agent_response_text=guardrail_prompt,
+                user_speech=user_speech,
+                lang=lang,
+                turn_index=turn_index,
+                input_method=input_method,
+                turn_extracted_data={"guardrail_triggered": "MD-07_DOSAGE_ROUTED"},
+                resume_ctx=resume_ctx,
+                intent="DOSAGE_GUARDRAIL",
+            )
 
         # 4. Step Processing State Machine
-        turn_index = len(session.turns or [])
         turn_extracted_data: Dict[str, Any] = {}
         next_step = current_step
         agent_response_text = ""
@@ -207,31 +338,82 @@ class ConversationService:
                 "kaun bol raha", "kaun hai", "kon boltoy", "kon ahe", "koni call kela",
                 "कौन बोल रहा", "कौन है", "कोण बोलतंय", "कोण आहे"
             ]
+            caregiver_claimed = any(
+                phrase_matches(t, speech_lower) or t in speech_lower for t in cls.CAREGIVER_SPEAKER_TERMS
+            )
             affirmative_terms = [
                 "yes", "speaking", "ha", "haan", "ho", "me boltoy", "bol raha hu",
                 "it's me", "this is", "myself", "i am", "sure", "okay", "correct",
-                "right", "yep", "yeah", "ji haan", "mi ahe", "boltoy", "boltey",
+                "right", "yep", "yeah", "ji haan", "mi ahe", "boltoy", "boltey", "bolte",
                 "bol raha hoon", "bol rahi hoon", "ahe", "speaking here",
                 "हाँ", "हां", "जी हाँ", "जी हां", "हो", "होय", "मी आहे",
-                "बोलतोय", "बोलतेय", "बोल रहा हूँ", "बोल रही हूँ", "बोल रहा हु"
+                "बोलतोय", "बोलतेय", "बोलते", "बोल रहा हूँ", "बोल रही हूँ", "बोल रहा हु"
             ]
             refusal_terms = [
-                "no", "nahi", "wrong number", "not him", "not her", "not speaking",
+                "wrong number", "not him", "not her", "not speaking",
                 "nahi hai", "wrong person", "galat number", "chuki cha number", "not available", "nahi boltoy",
-                "नहीं", "नही", "गलत नंबर", "नाही", "नाहीये", "चूकीचा नंबर", "उपलब्ध नाही"
+                "गलत नंबर", "चूकीचा नंबर", "उपलब्ध नाही", "wrong"
             ]
+            bare_negative = any(
+                phrase_matches(t, speech_lower) for t in ["no", "nahi", "नहीं", "नही", "नाही", "नाहीये"]
+            )
             patient_name_present = any(
-                phrase_matches(part, speech_lower) for part in [patient.first_name, patient.last_name] if part and len(part) > 2
+                phrase_matches(part, speech_lower) or LanguageService.caregiver_name_matches(part, user_speech)
+                for part in [patient.first_name, patient.last_name] if part and len(part) > 2
             )
             is_inquiry = any(phrase_matches(t, speech_lower) for t in inquiry_terms)
-            is_affirmative = not is_inquiry and (
-                any(phrase_matches(term, speech_lower) for term in affirmative_terms) or patient_name_present
+            is_affirmative = (
+                not caregiver_claimed
+                and not is_inquiry
+                and (any(phrase_matches(term, speech_lower) for term in affirmative_terms) or patient_name_present)
             )
-            is_refusal = any(phrase_matches(term, speech_lower) for term in refusal_terms)
+            is_refusal = (not caregiver_claimed) and (
+                any(phrase_matches(term, speech_lower) for term in refusal_terms)
+                or (bare_negative and not is_affirmative)
+            )
 
-            if is_affirmative:
+            if caregiver_claimed:
+                # Protect patient details until caregiver disclosure consent and caregiver identity are verified
+                consent_rec = db.execute(select(Consent).where(Consent.patient_id == patient.id)).scalars().first()
+                if consent_rec is not None and not consent_rec.caregiver_disclosure:
+                    agent_response_text = LanguageService.get_prompt("UNAUTHORIZED_CALLER_REFUSAL", lang=lang, name=patient.first_name)
+                    return cls._save_and_return_turn(
+                        db=db, session=session, patient=patient, current_step=current_step, next_step=current_step,
+                        agent_response_text=agent_response_text, user_speech=user_speech, lang=lang,
+                        turn_index=turn_index, input_method=input_method,
+                        turn_extracted_data={"caller_verified": False, "caregiver_disclosure_blocked": True},
+                        resume_ctx=resume_ctx, is_completed=True, disposition="WRONG_PERSON",
+                        intent="CAREGIVER_BLOCKED",
+                    )
+
+                auth_cgs = db.execute(
+                    select(Caregiver).where(Caregiver.patient_id == patient.id, Caregiver.is_authorized == True)
+                ).scalars().all()
+                matched_cg = next(
+                    (cg for cg in auth_cgs if LanguageService.caregiver_name_matches(cg.name, user_speech)),
+                    None,
+                )
+                if matched_cg:
+                    resume_ctx["caller_verified"] = True
+                    resume_ctx["speaker_role"] = "CAREGIVER"
+                    resume_ctx["verified_caregiver_name"] = matched_cg.name
+                    next_step = "WELLBEING"
+                    turn_extracted_data = {"caller_verified": True, "speaker_role": "CAREGIVER", "caregiver_name": matched_cg.name}
+                    agent_response_text = LanguageService.get_prompt(
+                        "CAREGIVER_AUTHORIZED_WELCOME",
+                        lang=lang,
+                        caregiver_name=matched_cg.name.split()[0],
+                        patient_name=patient.first_name,
+                    )
+                else:
+                    next_step = "CAREGIVER_VERIFICATION"
+                    turn_extracted_data = {"speaker_role": "CAREGIVER_PENDING_VERIFICATION"}
+                    agent_response_text = LanguageService.get_prompt("CAREGIVER_IDENTITY_ASK", lang=lang)
+            elif is_affirmative:
                 resume_ctx["caller_verified"] = True
+                resume_ctx["speaker_role"] = "PATIENT"
                 next_step = "WELLBEING"
+                turn_extracted_data = {"caller_verified": True, "speaker_role": "PATIENT"}
                 agent_response_text = LanguageService.get_prompt(
                     "WELLBEING_MORNING" if session.call_type == "MORNING_CHECKIN" else "WELLBEING_EVENING",
                     lang=lang,
@@ -243,29 +425,22 @@ class ConversationService:
                     lang=lang,
                     name=patient.first_name
                 )
-                session.status = "COMPLETED"
-                session.disposition = "WRONG_PERSON"
-                is_completed = True
-                db.commit()
-                return {
-                    "session_id": session.id,
-                    "turn_index": turn_index,
-                    "step_key": current_step,
-                    "agent_prompt_text": agent_response_text,
-                    "language": lang,
-                    "is_completed": True,
-                    "disposition": "WRONG_PERSON",
-                    "extracted_data": {"caller_verified": False}
-                }
+                return cls._save_and_return_turn(
+                    db=db, session=session, patient=patient, current_step=current_step, next_step=current_step,
+                    agent_response_text=agent_response_text, user_speech=user_speech, lang=lang,
+                    turn_index=turn_index, input_method=input_method,
+                    turn_extracted_data={"caller_verified": False},
+                    resume_ctx=resume_ctx, is_completed=True, disposition="WRONG_PERSON",
+                    intent="IDENTITY_REFUSED",
+                )
             else:
-                # Ambiguous greeting, inquiry or unclear response: clarify politely up to 2 retries
                 retries = resume_ctx.get("identity_retries", 0)
                 if retries < 2:
                     resume_ctx["identity_retries"] = retries + 1
                     agent_response_text = LanguageService.get_prompt(
                         "IDENTITY_CLARIFICATION",
                         lang=lang,
-                        name=f"{patient.first_name} {patient.last_name}"
+                        name=patient.first_name
                     )
                     next_step = "IDENTITY_CHECK"
                 else:
@@ -274,45 +449,121 @@ class ConversationService:
                         lang=lang,
                         name=patient.first_name
                     )
-                    session.status = "COMPLETED"
-                    session.disposition = "WRONG_PERSON"
-                    is_completed = True
-                    db.commit()
-                    return {
-                        "session_id": session.id,
-                        "turn_index": turn_index,
-                        "step_key": current_step,
-                        "agent_prompt_text": agent_response_text,
-                        "language": lang,
-                        "is_completed": True,
-                        "disposition": "WRONG_PERSON",
-                        "extracted_data": {"caller_verified": False}
-                    }
+                    return cls._save_and_return_turn(
+                        db=db, session=session, patient=patient, current_step=current_step, next_step=current_step,
+                        agent_response_text=agent_response_text, user_speech=user_speech, lang=lang,
+                        turn_index=turn_index, input_method=input_method,
+                        turn_extracted_data={"caller_verified": False},
+                        resume_ctx=resume_ctx, is_completed=True, disposition="WRONG_PERSON",
+                        intent="IDENTITY_FAILED",
+                    )
+
+        elif current_step == "CAREGIVER_VERIFICATION":
+            consent_rec = db.execute(select(Consent).where(Consent.patient_id == patient.id)).scalars().first()
+            if consent_rec is not None and not consent_rec.caregiver_disclosure:
+                agent_response_text = LanguageService.get_prompt("UNAUTHORIZED_CALLER_REFUSAL", lang=lang, name=patient.first_name)
+                return cls._save_and_return_turn(
+                    db=db, session=session, patient=patient, current_step=current_step, next_step=current_step,
+                    agent_response_text=agent_response_text, user_speech=user_speech, lang=lang,
+                    turn_index=turn_index, input_method=input_method,
+                    turn_extracted_data={"caller_verified": False, "caregiver_disclosure_blocked": True},
+                    resume_ctx=resume_ctx, is_completed=True, disposition="WRONG_PERSON",
+                    intent="CAREGIVER_BLOCKED",
+                )
+            auth_cgs = db.execute(
+                select(Caregiver).where(Caregiver.patient_id == patient.id, Caregiver.is_authorized == True)
+            ).scalars().all()
+            matched_cg = next(
+                (cg for cg in auth_cgs if LanguageService.caregiver_name_matches(cg.name, user_speech)),
+                None,
+            )
+            if matched_cg:
+                resume_ctx["caller_verified"] = True
+                resume_ctx["speaker_role"] = "CAREGIVER"
+                resume_ctx["verified_caregiver_name"] = matched_cg.name
+                next_step = "WELLBEING"
+                turn_extracted_data = {"caller_verified": True, "speaker_role": "CAREGIVER", "caregiver_name": matched_cg.name}
+                agent_response_text = LanguageService.get_prompt(
+                    "CAREGIVER_AUTHORIZED_WELCOME",
+                    lang=lang,
+                    caregiver_name=matched_cg.name.split()[0],
+                    patient_name=patient.first_name,
+                )
+            else:
+                cg_retries = resume_ctx.get("cg_verify_retries", 0)
+                if cg_retries < 1:
+                    resume_ctx["cg_verify_retries"] = cg_retries + 1
+                    next_step = "CAREGIVER_VERIFICATION"
+                    turn_extracted_data = {"caller_verified": False}
+                    agent_response_text = LanguageService.get_prompt("CAREGIVER_CLARIFY_NAME", lang=lang)
+                else:
+                    agent_response_text = LanguageService.get_prompt("UNAUTHORIZED_CALLER_REFUSAL", lang=lang, name=patient.first_name)
+                    return cls._save_and_return_turn(
+                        db=db, session=session, patient=patient, current_step=current_step, next_step=current_step,
+                        agent_response_text=agent_response_text, user_speech=user_speech, lang=lang,
+                        turn_index=turn_index, input_method=input_method,
+                        turn_extracted_data={"caller_verified": False},
+                        resume_ctx=resume_ctx, is_completed=True, disposition="WRONG_PERSON",
+                        intent="CAREGIVER_UNAUTHORIZED",
+                    )
 
         elif current_step == "WELLBEING":
-            extracted = llm_extraction_service.extract_checkin_symptoms(user_speech)
-            resume_ctx["wellbeing_transcript"] = user_speech
-            resume_ctx["extracted_symptoms"] = extracted
-            turn_extracted_data["symptoms_preliminary"] = extracted
+            unclear_terms = ["what", "huh", "hmm", "काय", "समजलं नाही", "समझ नहीं आया", "कळलं नाही"]
+            if (len(user_speech.strip()) < 2 or any(phrase_matches(u, speech_lower) for u in unclear_terms)) and not resume_ctx.get("clarify_WELLBEING"):
+                resume_ctx["clarify_WELLBEING"] = True
+                next_step = "WELLBEING"
+                turn_extracted_data["clarification_requested"] = True
+                agent_response_text = LanguageService.get_prompt("CLARIFY_YES_NO", lang=lang)
+            else:
+                extracted = llm_extraction_service.extract_checkin_symptoms(user_speech)
+                resume_ctx["wellbeing_transcript"] = user_speech
+                resume_ctx["extracted_symptoms"] = extracted
+                if extracted.get("comparison"):
+                    existing_cmp = dict(resume_ctx.get("symptom_comparison") or {})
+                    existing_cmp.update(extracted["comparison"])
+                    resume_ctx["symptom_comparison"] = existing_cmp
+                if extracted.get("pain_level") is not None:
+                    resume_ctx["pain_level"] = extracted["pain_level"]
+                if extracted.get("wound_status") is not None:
+                    resume_ctx["wound_status"] = extracted["wound_status"]
+                if extracted.get("other_verbatim"):
+                    resume_ctx["other_verbatim"] = extracted["other_verbatim"]
+                turn_extracted_data["symptoms_preliminary"] = extracted
 
-            next_step = "SYMPTOMS_PAIN"
-            agent_response_text = LanguageService.get_prompt("WELLBEING_ACK_PAIN_PROMPT", lang=lang)
+                next_step = "SYMPTOMS_PAIN"
+                if (extracted.get("comparison") or {}).get("general") == "improved":
+                    agent_response_text = LanguageService.get_prompt("WELLBEING_IMPROVED_ACK_PAIN_PROMPT", lang=lang)
+                else:
+                    agent_response_text = LanguageService.get_prompt("WELLBEING_ACK_PAIN_PROMPT", lang=lang)
 
         elif current_step == "SYMPTOMS_PAIN":
             extracted = llm_extraction_service.extract_checkin_symptoms(user_speech)
-            pain_level = extracted.get("pain_level", 0)
-            resume_ctx["pain_level"] = pain_level
-            turn_extracted_data["pain_level"] = pain_level
+            pain_level = extracted.get("pain_level")
+            if pain_level is None:
+                # Explicitly preserve any prior finding rather than fabricating pain_level=0
+                pain_level = resume_ctx.get("pain_level")
+            if pain_level is not None:
+                resume_ctx["pain_level"] = pain_level
+                turn_extracted_data["pain_level"] = pain_level
+            if extracted.get("wound_status") is not None:
+                resume_ctx["wound_status"] = extracted["wound_status"]
+            if extracted.get("comparison"):
+                existing_cmp = dict(resume_ctx.get("symptom_comparison") or {})
+                existing_cmp.update(extracted["comparison"])
+                resume_ctx["symptom_comparison"] = existing_cmp
 
-            if pain_level >= 8:
+            if pain_level is not None and pain_level >= 8:
                 is_red_flag = True
                 agent_response_text = LanguageService.get_prompt("EMERGENCY_RED_FLAG_SCRIPT", lang=lang)
+                merged_cmp = dict(resume_ctx.get("symptom_comparison") or {})
+                merged_cmp["pain"] = "worsened"
                 checkin = SymptomCheckin(
                     patient_id=patient.id,
                     call_session_id=session.id,
                     checkin_type=session.call_type,
                     pain_level=pain_level,
-                    comparison_with_yesterday={"pain": "worsened"}
+                    wound_status=resume_ctx.get("wound_status") or "not_assessed",
+                    comparison_with_yesterday=merged_cmp,
                 )
                 db.add(checkin)
                 db.flush()
@@ -326,20 +577,25 @@ class ConversationService:
 
         elif current_step == "SYMPTOMS_BREATHLESSNESS":
             extracted = llm_extraction_service.extract_checkin_symptoms(user_speech)
-            breathlessness = extracted.get("breathlessness", "none")
-            comparison = extracted.get("comparison", {})
+            breathlessness = extracted.get("breathlessness") or "none"
+            merged_comparison = dict(resume_ctx.get("symptom_comparison") or {})
+            merged_comparison.update(extracted.get("comparison") or {})
             resume_ctx["breathlessness"] = breathlessness
-            resume_ctx["symptom_comparison"] = comparison
+            resume_ctx["symptom_comparison"] = merged_comparison
+            if extracted.get("wound_status") is not None:
+                resume_ctx["wound_status"] = extracted["wound_status"]
             turn_extracted_data["breathlessness"] = breathlessness
+            turn_extracted_data["comparison"] = merged_comparison
 
             checkin = SymptomCheckin(
                 patient_id=patient.id,
                 call_session_id=session.id,
                 checkin_type=session.call_type,
-                pain_level=resume_ctx.get("pain_level", 0),
+                pain_level=resume_ctx.get("pain_level") if resume_ctx.get("pain_level") is not None else 0,
                 breathlessness=breathlessness,
-                comparison_with_yesterday=comparison,
-                other_symptoms_verbatim=extracted.get("other_verbatim")
+                wound_status=resume_ctx.get("wound_status") or "not_assessed",
+                comparison_with_yesterday=merged_comparison,
+                other_symptoms_verbatim=extracted.get("other_verbatim") or resume_ctx.get("other_verbatim"),
             )
             db.add(checkin)
             db.flush()
@@ -527,6 +783,26 @@ class ConversationService:
                 RulesEngine.evaluate_medication_miss(db, patient.id, med_name)
                 ack = LanguageService.get_prompt("MEDICATION_MISSED_ACK", lang=lang, medicine_name=med_name)
             else:
+                if not resume_ctx.get("clarify_MEDICATION"):
+                    resume_ctx["clarify_MEDICATION"] = True
+                    next_step = "MEDICATION"
+                    turn_extracted_data["medication"] = {"name": med_name, "status": "CLARIFY_REQUESTED", "reason": None}
+                    agent_response_text = LanguageService.get_prompt("CLARIFY_YES_NO", lang=lang)
+                    return cls._save_and_return_turn(
+                        db=db,
+                        session=session,
+                        patient=patient,
+                        current_step=current_step,
+                        next_step=next_step,
+                        agent_response_text=agent_response_text,
+                        user_speech=user_speech,
+                        lang=lang,
+                        turn_index=turn_index,
+                        input_method=input_method,
+                        turn_extracted_data=turn_extracted_data,
+                        resume_ctx=resume_ctx,
+                        intent="CLARIFY_MEDICATION",
+                    )
                 med_log = MedicationLog(
                     patient_id=patient.id,
                     medication_schedule_id=med_id,
@@ -546,13 +822,16 @@ class ConversationService:
             next_step = "LIFESTYLE_HYDRATION"
 
         elif current_step == "LIFESTYLE_HYDRATION":
+            hydr_positive = any(t in speech_lower for t in [
+                "yes", "ha", "haan", "ho", "drank", "piya", "हाँ", "हां", "हो", "होय", "पिया", "प्यायलो", "पिऊन"
+            ])
             log = LifestyleLog(
                 patient_id=patient.id,
                 log_type="HYDRATION",
                 target_value=8.0,
-                actual_value=5.0 if any(t in speech_lower for t in ["yes", "ha", "haan", "ho", "drank", "piya"]) else 2.0,
+                actual_value=5.0 if hydr_positive else 2.0,
                 unit="glasses",
-                completion_status="COMPLETED" if any(t in speech_lower for t in ["yes", "ha", "haan", "ho", "drank", "piya"]) else "PARTIAL",
+                completion_status="COMPLETED" if hydr_positive else "PARTIAL",
                 recorded_at=datetime.utcnow()
             )
             db.add(log)
@@ -591,11 +870,14 @@ class ConversationService:
             if appt_id:
                 appt = db.get(Appointment, appt_id)
                 if appt:
-                    if any(w in speech_lower for w in ["yes", "ha", "haan", "ho", "attend", "confirm"]):
+                    if any(w in speech_lower for w in [
+                        "yes", "ha", "haan", "ho", "attend", "confirm",
+                        "हाँ", "हां", "हो", "होय", "उपस्थित", "राहीन", "रहूँगा", "आऊँगा", "येईन"
+                    ]):
                         appt.status = "CONFIRMED"
                         appt.attendance_confirmed_at = datetime.utcnow()
                         ack = LanguageService.get_prompt("APPOINTMENT_CONFIRMED", lang=lang)
-                    elif any(w in speech_lower for w in ["reschedule", "change time", "badal do"]):
+                    elif any(w in speech_lower for w in ["reschedule", "change time", "badal do", "बदल", "पुढच्या", "अगले"]):
                         appt.status = "RESCHEDULE_REQUESTED"
                         appt.reschedule_reason = user_speech
                         appt.reschedule_task_created = True
@@ -612,54 +894,23 @@ class ConversationService:
             is_completed = True
             disposition = "COMPLETED"
 
-        session.current_step_key = next_step
-        session.resume_context = resume_ctx
-        if is_completed:
-            session.status = "COMPLETED"
-            session.disposition = disposition
-            session.duration_seconds = max(10, turn_index * 25)
-
-        turn = CallTurn(
-            call_session_id=session.id,
-            turn_index=turn_index,
-            step_key=current_step,
-            agent_prompt=agent_response_text,
-            patient_audio_transcript=user_speech,
-            detected_language=lang,
-            extracted_entities=turn_extracted_data,
-            was_unanswered=False
-        )
-        db.add(turn)
-        db.commit()
-
-        log_audit_event(
+        return cls._save_and_return_turn(
             db=db,
-            event_type="CALL_TURN_COMPLETED",
-            actor_id="AI_COMPANION",
-            actor_role="SYSTEM",
-            resource="call_turn",
-            details={
-                "session_id": session.id,
-                "turn": turn_index,
-                "step": current_step,
-                "next_step": next_step,
-                "extracted": turn_extracted_data
-            },
-            patient_id=patient.id
+            session=session,
+            patient=patient,
+            current_step=current_step,
+            next_step=next_step,
+            agent_response_text=agent_response_text,
+            user_speech=user_speech,
+            lang=lang,
+            turn_index=turn_index,
+            input_method=input_method,
+            turn_extracted_data=turn_extracted_data,
+            resume_ctx=resume_ctx,
+            is_completed=is_completed,
+            disposition=disposition if is_completed else None,
+            is_red_flag=is_red_flag,
         )
-
-        return {
-            "session_id": session.id,
-            "turn_index": turn_index,
-            "step_key": current_step,
-            "next_step_key": next_step,
-            "agent_prompt_text": agent_response_text,
-            "language": lang,
-            "is_completed": is_completed,
-            "disposition": disposition if is_completed else None,
-            "is_red_flag": is_red_flag,
-            "extracted_data": turn_extracted_data
-        }
 
     @classmethod
     def resume_interrupted_session(

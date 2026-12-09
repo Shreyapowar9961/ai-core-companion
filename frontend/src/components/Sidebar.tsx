@@ -8,10 +8,16 @@ import {
   AlertTriangle,
   BookOpen,
   Sliders,
-  History
+  History,
+  X
 } from 'lucide-react';
 
-export const Sidebar: React.FC = () => {
+interface SidebarProps {
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen = false, onCloseMobile }) => {
   const { currentUser } = useAuth();
   if (!currentUser) return null;
 
@@ -62,13 +68,25 @@ export const Sidebar: React.FC = () => {
 
   const visibleItems = navItems.filter((item) => item.roles.includes(currentUser.role));
 
-  return (
-    <aside className="w-64 bg-slate-900 text-slate-300 min-h-[calc(100vh-4rem)] flex flex-col justify-between p-4 shrink-0">
+  const sidebarContent = (
+    <aside className="w-64 bg-slate-900 text-slate-300 h-full md:min-h-[calc(100vh-4rem)] flex flex-col justify-between p-4 shrink-0">
       <div className="space-y-6">
         <div>
-          <p className="px-3 text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
-            Clinical Workstation
-          </p>
+          <div className="flex items-center justify-between px-3 mb-2">
+            <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              Clinical Workstation
+            </p>
+            {onCloseMobile && (
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                aria-label="Close navigation menu"
+                className="md:hidden p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
           <nav className="space-y-1">
             {visibleItems.map((item) => {
               const Icon = item.icon;
@@ -77,6 +95,7 @@ export const Sidebar: React.FC = () => {
                   key={item.to}
                   to={item.to}
                   end={item.to === '/'}
+                  onClick={() => onCloseMobile?.()}
                   className={({ isActive }) =>
                     `flex items-center space-x-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                       isActive
@@ -100,5 +119,23 @@ export const Sidebar: React.FC = () => {
         <p className="text-[10px] text-slate-500">Hospital Cardiology Network</p>
       </div>
     </aside>
+  );
+
+  return (
+    <>
+      {/* Desktop persistent sidebar */}
+      <div className="hidden md:flex shrink-0">{sidebarContent}</div>
+
+      {/* Mobile / narrow-screen slide-over drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex md:hidden" role="dialog" aria-modal="true">
+          <div
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-2xs"
+            onClick={() => onCloseMobile?.()}
+          />
+          <div className="relative z-10 h-full">{sidebarContent}</div>
+        </div>
+      )}
+    </>
   );
 };

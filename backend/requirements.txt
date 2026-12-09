@@ -10,3 +10,6 @@ pytest-asyncio>=0.23.0
 cryptography>=43.0.0
 psycopg2-binary>=2.9.9
 asyncpg>=0.29.0
+imageio-ffmpeg>=0.6.0
+edge-tts>=6.1.0
+SpeechRecognition>=3.10.0

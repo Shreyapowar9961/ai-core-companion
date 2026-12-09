@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../api/client';
+import { DualChannelCallRecorder } from '../utils/callAudioRecorder';
+import { AuthenticatedAudioPlayer } from './AuthenticatedAudioPlayer';
 import {
   X,
   Phone,
@@ -22,7 +24,11 @@ import {
   Heart,
   Pill,
   ShieldAlert,
-  Loader2
+  Loader2,
+  Send,
+  Play,
+  Headphones,
+  ChevronDown
 } from 'lucide-react';
 
 interface CallSimulatorModalProps {
@@ -39,7 +45,7 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
   defaultPatientId
 }) => {
   const { token } = useAuth();
-  const [patients, setPatients] = useState<Array<{ id: string; name: string; diagnosis: string; lang: 'en' | 'hi' | 'mr' }>>([]);
+  const [patients, setPatients] = useState<Array<{ id: string; name: string; diagnosis: string; lang: 'en' | 'hi' | 'mr'; recordingConsent: boolean }>>([]);
   const [patientId, setPatientId] = useState<string>(defaultPatientId || '');
   const [callType, setCallType] = useState('MORNING_CHECKIN');
   const [language, setLanguage] = useState<'en' | 'hi' | 'mr'>('en');
@@ -62,7 +68,7 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
 
   // Transcripts & Clinical Summary Data
   const [userSpeechInput, setUserSpeechInput] = useState('');
-  const [turnsHistory, setTurnsHistory] = useState<Array<{ agent: string; patient?: string; step: string; timestamp: string }>>([]);
+  const [turnsHistory, setTurnsHistory] = useState<Array<{ agent: string; patient?: string; step: string; timestamp: string; inputMethod?: 'voice' | 'typed' }>>([]);
   const [alertsTriggered, setAlertsTriggered] = useState<any[]>([]);
   const [clinicalSummary, setClinicalSummary] = useState<{
     vitals: Record<string, any>;
@@ -77,75 +83,137 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
   });
 
   // Refs for audio lifecycle
-  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const keepAliveIntervalRef = useRef<any>(null);
   const recognitionRef = useRef<any>(null);
   const timerRef = useRef<any>(null);
   const silenceTimerRef = useRef<any>(null);
+  const restartListeningTimerRef = useRef<any>(null);
   const isCompletedRef = useRef<boolean>(false);
   const isMutedRef = useRef<boolean>(false);
   const isProcessingRef = useRef<boolean>(false);
   const currentLanguageRef = useRef<'en' | 'hi' | 'mr'>('en');
+  const callStatusRef = useRef<CallTurnState>('IDLE');
+  const callDurationRef = useRef<number>(0);
 
-  // CV-08: Browser Audio Recording & Upload
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const [audioRecordingActive, setAudioRecordingActive] = useState<boolean>(false);
-  const [audioUploaded, setAudioUploaded] = useState<boolean>(false);
-  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  // CV-08 / Dual Turn Capture & STT Pipeline State
+  const recorderRef = useRef<DualChannelCallRecorder>(new DualChannelCallRecorder());
+  const [headphonesMode, setHeadphonesMode] = useState<boolean>(true);
+  const [isTurnRecording, setIsTurnRecording] = useState<boolean>(false);
+  const [speechDetectedInTurn, setSpeechDetectedInTurn] = useState<boolean>(false);
+  const [failedTurnAudioUrl, setFailedTurnAudioUrl] = useState<string | null>(null);
+  const failedTurnBlobRef = useRef<Blob | null>(null);
+  const failedTurnAudioUrlRef = useRef<string | null>(null);
+  const activeTurnSeqRef = useRef<number>(0);
+  const submittedTurnSeqRef = useRef<number>(0);
+  const recognitionTurnSeqRef = useRef<number>(0);
+  const sttFinishingRef = useRef<boolean>(false);
+  const [recordingConsentConfirmed, setRecordingConsentConfirmed] = useState<boolean>(true);
+  const [recordingLifecycle, setRecordingLifecycle] = useState<'IDLE' | 'RECORDING' | 'PROCESSING' | 'READY' | 'FAILED' | 'CONSENT_DECLINED'>('IDLE');
+  const [recordingId, setRecordingId] = useState<string | null>(null);
+  const [recordingErrorMsg, setRecordingErrorMsg] = useState<string | null>(null);
+  const [recordedBothSides, setRecordedBothSides] = useState<boolean>(false);
+  const [micLevel, setMicLevel] = useState<number>(0);
+  const [hasMicSignal, setHasMicSignal] = useState<boolean>(false);
+  const [hasAiAudio, setHasAiAudio] = useState<boolean>(false);
+  const [micDisconnected, setMicDisconnected] = useState<boolean>(false);
+  const [micOsMuted, setMicOsMuted] = useState<boolean>(false);
+  const [micAccessError, setMicAccessError] = useState<string | null>(null);
+  const [sttError, setSttError] = useState<string | null>(null);
+  const [sttFatalRef, setSttFatal] = useState<boolean>(false);
+  const sttFatalStateRef = useRef<boolean>(false);
+  const [ttsError, setTtsError] = useState<string | null>(null);
+  const [speechCaps, setSpeechCaps] = useState<Record<string, any> | null>(null);
 
-  const startAudioRecording = useCallback(async () => {
-    try {
-      if (typeof navigator !== 'undefined' && navigator.mediaDevices && window.MediaRecorder) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
-        const mr = new MediaRecorder(stream, { mimeType: 'audio/webm' });
-        audioChunksRef.current = [];
-        mr.ondataavailable = (e) => {
-          if (e.data && e.data.size > 0) {
-            audioChunksRef.current.push(e.data);
-          }
-        };
-        mr.start(1000);
-        mediaRecorderRef.current = mr;
-        setAudioRecordingActive(true);
-      }
-    } catch (e) {
-      console.warn('Microphone audio recording not available or denied:', e);
-      setAudioRecordingActive(false);
-    }
+  const selectedPatient = patients.find((p) => p.id === patientId);
+  const patientConsentOnFile = selectedPatient ? selectedPatient.recordingConsent : true;
+
+  useEffect(() => {
+    recorderRef.current.setTelemetryListener((t) => {
+      setMicLevel(t.micLevel);
+      setHasMicSignal(t.hasMicSignal);
+      setHasAiAudio(t.hasAiAudio);
+      setMicDisconnected(t.micDisconnected);
+      setMicOsMuted(t.micOsMuted);
+    });
+    return () => {
+      recorderRef.current.setTelemetryListener(null);
+    };
   }, []);
 
-  const stopAndUploadAudio = useCallback(async (curSessionId: string) => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.onstop = async () => {
-        setAudioRecordingActive(false);
-        if (audioChunksRef.current.length > 0 && curSessionId) {
-          const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-          try {
-            const res = await apiClient.uploadCallAudio(token, curSessionId, blob);
-            setAudioUploaded(true);
-            setRecordedAudioUrl(res.audio_url);
-          } catch (err) {
-            console.warn('Audio upload note (CV-08):', err);
-          }
-        }
-        if (mediaStreamRef.current) {
-          mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-          mediaStreamRef.current = null;
-        }
-      };
-      mediaRecorderRef.current.stop();
+  const stopAndUploadAudio = useCallback(async (curSessionId: string, consentActive: boolean) => {
+    if (!consentActive) {
+      recorderRef.current.cleanup();
+      setRecordingLifecycle('CONSENT_DECLINED');
+      setRecordedBothSides(false);
+      return;
+    }
+
+    setRecordingLifecycle('PROCESSING');
+    const {
+      blob,
+      channels,
+      capturesBothSides,
+      hasMicAudio,
+      hasAiAudio: aiPresent,
+      error,
+    } = await recorderRef.current.stopAndCollectBlob();
+
+    setHasMicSignal(hasMicAudio);
+    setHasAiAudio(aiPresent);
+    setRecordedBothSides(capturesBothSides);
+
+    if (!blob) {
+      const msg = error || 'No audio data captured during call.';
+      setRecordingLifecycle('FAILED');
+      setRecordingErrorMsg(msg);
+      if (token && curSessionId) {
+        apiClient.markRecordingFailed(token, curSessionId, msg).catch(() => {});
+      }
+      return;
+    }
+
+    try {
+      const res = await apiClient.uploadCallAudio(token, curSessionId, blob, {
+        channels,
+        durationSeconds: callDurationRef.current,
+        capturesBothSides,
+        hasMicAudio,
+        hasAiAudio: aiPresent,
+      });
+      setRecordingId(res.recording_id || null);
+      setRecordedBothSides(Boolean(res.captures_both_sides));
+      setRecordingLifecycle('READY');
+      if (!res.captures_both_sides) {
+        setRecordingErrorMsg(
+          !hasMicAudio
+            ? 'One-sided recording saved: simulator audio was recorded, but no audible microphone signal from the patient was detected.'
+            : 'One-sided recording saved: patient microphone was recorded, but simulator prompt audio was missing.'
+        );
+      } else {
+        setRecordingErrorMsg(null);
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to save call recording.';
+      setRecordingLifecycle('FAILED');
+      setRecordingErrorMsg(msg);
+      if (token && curSessionId) {
+        apiClient.markRecordingFailed(token, curSessionId, msg).catch(() => {});
+      }
     }
   }, [token]);
 
   isMutedRef.current = isMuted;
   currentLanguageRef.current = language;
+  callStatusRef.current = callStatus;
+  callDurationRef.current = callDuration;
+  sttFatalStateRef.current = sttFatalRef;
 
-  // 1. Fetch available patients on mount / open
+  // 1. Fetch available patients and speech capabilities on mount / open
   useEffect(() => {
     if (!isOpen || !token) return;
+    apiClient.getSpeechCapabilities(token)
+      .then((caps) => setSpeechCaps(caps))
+      .catch(() => setSpeechCaps(null));
     apiClient.getPatients(token)
       .then((data) => {
         if (data && data.length > 0) {
@@ -153,7 +221,8 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
             id: p.id,
             name: `${p.first_name} ${p.last_name}`.trim(),
             diagnosis: p.diagnosis,
-            lang: (p.preferred_language || 'en') as 'en' | 'hi' | 'mr'
+            lang: (p.preferred_language || 'en') as 'en' | 'hi' | 'mr',
+            recordingConsent: p.consent ? Boolean(p.consent.call_recording) : false
           }));
           setPatients(mapped);
 
@@ -161,9 +230,11 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
           if (matched) {
             setPatientId(matched.id);
             setLanguage(matched.lang);
+            setRecordingConsentConfirmed(matched.recordingConsent);
           } else if (mapped.length > 0) {
             setPatientId(mapped[0].id);
             setLanguage(mapped[0].lang);
+            setRecordingConsentConfirmed(mapped[0].recordingConsent);
           }
         }
       })
@@ -192,11 +263,40 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
     };
   }, [sessionId, callStatus]);
 
+  const clearFailedTurnAudio = useCallback(() => {
+    if (failedTurnAudioUrlRef.current) {
+      URL.revokeObjectURL(failedTurnAudioUrlRef.current);
+      failedTurnAudioUrlRef.current = null;
+    }
+    failedTurnBlobRef.current = null;
+    setFailedTurnAudioUrl(null);
+  }, []);
+
+  const saveFailedTurnAudio = useCallback((blob: Blob) => {
+    if (failedTurnAudioUrlRef.current) {
+      URL.revokeObjectURL(failedTurnAudioUrlRef.current);
+    }
+    const url = URL.createObjectURL(blob);
+    failedTurnBlobRef.current = blob;
+    failedTurnAudioUrlRef.current = url;
+    setFailedTurnAudioUrl(url);
+  }, []);
+
   // Clean-up on unmount / modal close
   useEffect(() => {
     return () => {
-      stopSpeechSynthesis();
-      stopListening();
+      recorderRef.current.cleanup();
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch (e) {
+          // Ignored
+        }
+      }
+      if (failedTurnAudioUrlRef.current) {
+        URL.revokeObjectURL(failedTurnAudioUrlRef.current);
+        failedTurnAudioUrlRef.current = null;
+      }
       if (timerRef.current) clearInterval(timerRef.current);
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     };
@@ -259,8 +359,12 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
     }
   };
 
-  // Helper to stop STT
-  const stopListening = useCallback(() => {
+  // Helper to stop browser SpeechRecognition / turn capture
+  const stopListening = useCallback((cancelCapture = true) => {
+    if (restartListeningTimerRef.current) {
+      clearTimeout(restartListeningTimerRef.current);
+      restartListeningTimerRef.current = null;
+    }
     if (recognitionRef.current) {
       try {
         recognitionRef.current.abort();
@@ -269,6 +373,10 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
       }
       recognitionRef.current = null;
     }
+    if (cancelCapture) {
+      recorderRef.current.cancelTurnCapture();
+      setIsTurnRecording(false);
+    }
     setInterimTranscript('');
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     setSilencePromptVisible(false);
@@ -276,57 +384,182 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
 
   // Helper to stop TTS
   const stopSpeechSynthesis = useCallback(() => {
-    if ('speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch (e) {
-        // Ignored
-      }
-    }
+    recorderRef.current.stopAiPlayback();
     if (keepAliveIntervalRef.current) clearInterval(keepAliveIntervalRef.current);
-    activeUtteranceRef.current = null;
   }, []);
 
-  // 4. Start Speech Recognition (STT) for Patient Turn
-  const startListening = useCallback(() => {
-    if (isCompletedRef.current || isMutedRef.current) return;
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
+  const handleSendSpeechRef = useRef<(speechText: string, inputMethod?: 'voice' | 'typed', turnSeqOverride?: number) => Promise<void>>(
+    async () => {}
+  );
+  const startListeningRef = useRef<() => void>(() => {});
+  const finishVoiceCaptureRef = useRef<(reason: 'manual' | 'auto_silence', expectedTurnSeq?: number) => Promise<void>>(
+    async () => {}
+  );
+
+  // Convert captured WAV audio into transcript via backend STT
+  const finishVoiceAnswerCapture = useCallback(
+    async (_reason: 'manual' | 'auto_silence', expectedTurnSeq?: number) => {
+      const seq = expectedTurnSeq ?? recognitionTurnSeqRef.current;
+      if (sttFinishingRef.current || isProcessingRef.current || submittedTurnSeqRef.current >= seq) {
+        return;
+      }
+      sttFinishingRef.current = true;
+      stopListening(false);
+      setIsTurnRecording(false);
+
+      const captured = recorderRef.current.finishTurnCapture();
+      if (!captured || !captured.wavBlob || captured.durationMs < 250 || captured.peakRms < 0.006) {
+        setCallStatus('LISTENING');
+        setSilencePromptVisible(true);
+        setSttError(
+          'No clear voice detected in your microphone clip. Click "Speak your answer", speak clearly, and then click "Finish speaking", or type your answer below.'
+        );
+        sttFinishingRef.current = false;
+        return;
+      }
+
+      setCallStatus('PROCESSING');
+      setSttError(null);
+      try {
+        const res = await apiClient.transcribeSpeechAudio(token, captured.wavBlob, currentLanguageRef.current);
+        const transcript = (res.transcript || '').trim();
+        if (!transcript) {
+          saveFailedTurnAudio(captured.wavBlob);
+          setCallStatus('LISTENING');
+          setSttError('Could not recognize words from the captured audio. Play it below, click Retry Recognition, or type your response.');
+          sttFinishingRef.current = false;
+          return;
+        }
+        clearFailedTurnAudio();
+        await handleSendSpeechRef.current(transcript, 'voice', seq);
+      } catch (err: any) {
+        saveFailedTurnAudio(captured.wavBlob);
+        setCallStatus('LISTENING');
+        setSttError(
+          err?.message ||
+            'Speech recognition could not understand the captured audio. Play back your clip below, retry recognition, speak again, or type your reply.'
+        );
+      } finally {
+        sttFinishingRef.current = false;
+      }
+    },
+    [clearFailedTurnAudio, saveFailedTurnAudio, stopListening, token]
+  );
+  finishVoiceCaptureRef.current = finishVoiceAnswerCapture;
+
+  const handleRetryFailedAudio = useCallback(async () => {
+    const blob = failedTurnBlobRef.current;
+    if (!blob || isProcessingRef.current) return;
+    const seq = ++activeTurnSeqRef.current;
+    recognitionTurnSeqRef.current = seq;
+    setCallStatus('PROCESSING');
+    setSttError(null);
+    try {
+      const res = await apiClient.transcribeSpeechAudio(token, blob, currentLanguageRef.current);
+      const transcript = (res.transcript || '').trim();
+      if (!transcript) {
+        setCallStatus('LISTENING');
+        setSttError('Still unable to extract text from this clip. Try speaking closer to the mic or type your answer below.');
+        return;
+      }
+      clearFailedTurnAudio();
+      await handleSendSpeechRef.current(transcript, 'voice', seq);
+    } catch (err: any) {
       setCallStatus('LISTENING');
+      setSttError(err?.message || 'Retry recognition failed. You can speak again or type your answer below.');
+    }
+  }, [clearFailedTurnAudio, token]);
+
+  // 4. Start Speech Capture + Recognition for Patient Turn
+  const startListening = useCallback(() => {
+    if (isCompletedRef.current || isMutedRef.current || isProcessingRef.current) return;
+
+    stopListening(true);
+    clearFailedTurnAudio();
+
+    const turnSeq = ++activeTurnSeqRef.current;
+    recognitionTurnSeqRef.current = turnSeq;
+    sttFinishingRef.current = false;
+    setCallStatus('LISTENING');
+    setInterimTranscript('');
+    setSilencePromptVisible(false);
+    setSttError(null);
+    setSpeechDetectedInTurn(false);
+
+    const turnCaptureStarted = recorderRef.current.beginTurnCapture({
+      onSpeechDetected: () => {
+        if (recognitionTurnSeqRef.current !== turnSeq) return;
+        setSpeechDetectedInTurn(true);
+        setSilencePromptVisible(false);
+        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      },
+      onAutoSilenceEnd: () => {
+        if (recognitionTurnSeqRef.current !== turnSeq || sttFinishingRef.current || submittedTurnSeqRef.current >= turnSeq) {
+          return;
+        }
+        finishVoiceCaptureRef.current('auto_silence', turnSeq);
+      },
+    });
+
+    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    silenceTimerRef.current = setTimeout(() => {
+      if (recognitionTurnSeqRef.current === turnSeq && !submittedTurnSeqRef.current) {
+        setSilencePromptVisible(true);
+      }
+    }, 10000);
+
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec || sttFatalStateRef.current) {
+      setSpeechSupported(Boolean(SpeechRec));
+      setIsTurnRecording(turnCaptureStarted);
+      if (!turnCaptureStarted) {
+        setSttError('Microphone stream is unavailable for speech capture. Please check permissions or type your answer below.');
+      }
       return;
     }
 
-    stopListening();
-
+    setIsTurnRecording(true);
     try {
       const recognition = new SpeechRec();
       recognition.continuous = false;
       recognition.interimResults = true;
-      recognition.lang = currentLanguageRef.current === 'hi' ? 'hi-IN' : currentLanguageRef.current === 'mr' ? 'mr-IN' : 'en-US';
+      const bcp47Lang =
+        currentLanguageRef.current === 'hi'
+          ? 'hi-IN'
+          : currentLanguageRef.current === 'mr'
+          ? 'mr-IN'
+          : 'en-IN';
+      recognition.lang = bcp47Lang;
 
       recognition.onstart = () => {
+        if (recognitionTurnSeqRef.current !== turnSeq) return;
         setCallStatus('LISTENING');
         setInterimTranscript('');
-        setSilencePromptVisible(false);
-
-        // Set 9-second silence prompt timer
-        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-        silenceTimerRef.current = setTimeout(() => {
-          setSilencePromptVisible(true);
-        }, 9000);
       };
 
       recognition.onresult = (event: any) => {
+        if (
+          recognitionTurnSeqRef.current !== turnSeq ||
+          sttFinishingRef.current ||
+          submittedTurnSeqRef.current >= turnSeq
+        ) {
+          return;
+        }
         let currentInterim = '';
         if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
         setSilencePromptVisible(false);
+        setSpeechDetectedInTurn(true);
+        setSttError(null);
 
         for (let i = event.resultIndex; i < event.results.length; ++i) {
           const transcript = event.results[i][0].transcript;
-          if (event.results[i].isFinal) {
+          if (event.results[i].isFinal && transcript.trim()) {
+            sttFinishingRef.current = true;
             setInterimTranscript('');
-            stopListening();
-            handleSendSpeech(transcript);
+            stopListening(false);
+            recorderRef.current.finishTurnCapture();
+            setIsTurnRecording(false);
+            handleSendSpeechRef.current(transcript.trim(), 'voice', turnSeq);
             return;
           } else {
             currentInterim += transcript;
@@ -336,107 +569,93 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
       };
 
       recognition.onerror = (event: any) => {
-        console.warn('Speech recognition event:', event.error);
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        const errType = event?.error || 'unknown';
+        if (errType === 'aborted') return;
+        console.warn('Web Speech recognition notice:', errType, 'lang=', bcp47Lang);
+        if (errType === 'not-allowed') {
           setMicPermissionDenied(true);
+          setSttFatal(true);
+          stopListening(true);
+          setSttError('Microphone permission denied by browser.');
+        } else if (errType === 'audio-capture') {
+          setSttFatal(true);
+          stopListening(true);
+          setSttError('No audio capture device found for microphone.');
+        } else if (errType === 'network' || errType === 'service-not-allowed' || errType === 'language-not-supported') {
+          // Keep local WAV turn recorder running seamlessly via backend /conversation/stt!
+          setSttFatal(true);
+          setSttError(null);
         }
         setCallStatus('LISTENING');
       };
 
       recognition.onend = () => {
-        if (!isCompletedRef.current && !isProcessingRef.current && callStatus === 'LISTENING') {
-          // Keep listening or wait for user input
+        if (recognitionRef.current === recognition) {
+          recognitionRef.current = null;
         }
       };
 
       recognitionRef.current = recognition;
       recognition.start();
-    } catch (err) {
-      console.warn('Failed to start speech recognition:', err);
-      setCallStatus('LISTENING');
+    } catch (err: any) {
+      console.warn('Web Speech startup skipped; using direct mic WAV capture:', err);
+      setIsTurnRecording(turnCaptureStarted);
     }
-  }, [stopListening]);
+  }, [clearFailedTurnAudio, stopListening]);
+  startListeningRef.current = startListening;
 
-  // 5. Speak Agent Prompt (TTS) with Chrome GC Keep-Alive Fix & Echo Prevention
-  const speakAgentPrompt = useCallback((textToSpeak: string, langCode: 'en' | 'hi' | 'mr') => {
-    if (!speechSynthesisEnabled || !('speechSynthesis' in window) || !textToSpeak) {
-      // If audio disabled, transition directly to LISTENING after short delay
-      setTimeout(() => {
-        if (!isCompletedRef.current) {
-          setCallStatus('LISTENING');
-          if (!isMutedRef.current) startListening();
-        }
-      }, 500);
-      return;
-    }
-
-    // 1. Immediately mute/stop mic to prevent audio feedback loop
+  // 5. Speak Agent Prompt (Mixed into Call Recording Stream + Headphones/Speakers)
+  const speakAgentPrompt = useCallback((
+    textToSpeak: string,
+    langCode: 'en' | 'hi' | 'mr',
+    onFinishOverride?: () => void
+  ) => {
     stopListening();
-    stopSpeechSynthesis();
+    recorderRef.current.stopAiPlayback();
 
-    // 2. Prepare clean text without brackets or asterisks
-    const cleanText = textToSpeak.replace(/\[.*?\]/g, '').replace(/[*_#]/g, '').trim();
-    if (!cleanText) {
-      setCallStatus('LISTENING');
-      if (!isMutedRef.current) startListening();
-      return;
-    }
-
-    try {
-      const utterance = new SpeechSynthesisUtterance(cleanText);
-      // Retain utterance in component ref to defeat Chrome V8 garbage collector
-      activeUtteranceRef.current = utterance;
-
-      utterance.lang = langCode === 'hi' ? 'hi-IN' : langCode === 'mr' ? 'mr-IN' : 'en-US';
-      utterance.rate = 0.95;
-      utterance.pitch = 1.0;
-
-      utterance.onstart = () => {
-        setCallStatus('AI_SPEAKING');
-        // Chrome 15-second speech keep-alive heartbeat
-        if (keepAliveIntervalRef.current) clearInterval(keepAliveIntervalRef.current);
-        keepAliveIntervalRef.current = setInterval(() => {
-          if ('speechSynthesis' in window && window.speechSynthesis.speaking) {
-            window.speechSynthesis.pause();
-            window.speechSynthesis.resume();
+    recorderRef.current.playAiPrompt(
+      textToSpeak,
+      langCode,
+      token,
+      speechSynthesisEnabled,
+      {
+        onStart: () => {
+          setTtsError(null);
+          setCallStatus('AI_SPEAKING');
+        },
+        onTtsError: (msg) => {
+          setTtsError(msg);
+        },
+        onEnd: () => {
+          if (onFinishOverride) {
+            onFinishOverride();
+            return;
           }
-        }, 5000);
-      };
-
-      utterance.onend = () => {
-        if (keepAliveIntervalRef.current) clearInterval(keepAliveIntervalRef.current);
-        activeUtteranceRef.current = null;
-        if (!isCompletedRef.current) {
-          setCallStatus('LISTENING');
-          // Dissipation buffer: 350ms delay before opening microphone to clear speaker acoustic energy
-          setTimeout(() => {
-            if (!isCompletedRef.current && !isMutedRef.current) {
-              startListening();
-            }
-          }, 350);
-        }
-      };
-
-      utterance.onerror = (e) => {
-        console.warn('Speech synthesis error:', e);
-        if (keepAliveIntervalRef.current) clearInterval(keepAliveIntervalRef.current);
-        activeUtteranceRef.current = null;
-        if (!isCompletedRef.current) {
-          setCallStatus('LISTENING');
-          if (!isMutedRef.current) startListening();
-        }
-      };
-
-      window.speechSynthesis.speak(utterance);
-    } catch (err) {
-      console.warn('Speech synthesis invocation failed:', err);
-      setCallStatus('LISTENING');
-      if (!isMutedRef.current) startListening();
-    }
-  }, [speechSynthesisEnabled, startListening, stopListening, stopSpeechSynthesis]);
+          if (!isCompletedRef.current) {
+            setCallStatus('LISTENING');
+            setTimeout(() => {
+              if (!isCompletedRef.current && !isMutedRef.current) {
+                startListeningRef.current();
+              }
+            }, 250);
+          }
+        },
+      }
+    );
+  }, [speechSynthesisEnabled, stopListening, token]);
 
   // 6. Initiate Call Session
   const handleStartCall = async () => {
+    // Synchronously unlock AudioContext on click before async requests
+    recorderRef.current.prepareContextSync();
+    activeTurnSeqRef.current = 0;
+    submittedTurnSeqRef.current = 0;
+    recognitionTurnSeqRef.current = 0;
+    sttFinishingRef.current = false;
+    clearFailedTurnAudio();
+    setIsTurnRecording(false);
+    setSpeechDetectedInTurn(false);
+
     isCompletedRef.current = false;
     isProcessingRef.current = false;
     setCallStatus('CONNECTING');
@@ -444,6 +663,20 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
     setAlertsTriggered([]);
     setCallDuration(0);
     setSilencePromptVisible(false);
+    setRecordingId(null);
+    setRecordingErrorMsg(null);
+    setRecordedBothSides(false);
+    setHasMicSignal(false);
+    setHasAiAudio(false);
+    setMicLevel(0);
+    setMicDisconnected(false);
+    setMicOsMuted(false);
+    setMicAccessError(null);
+    setMicPermissionDenied(false);
+    setSttError(null);
+    setSttFatal(false);
+    setTtsError(null);
+    setRecordingLifecycle('IDLE');
     setClinicalSummary({
       vitals: {},
       symptoms: {},
@@ -451,16 +684,41 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
       disposition: 'IN_PROGRESS'
     });
 
+    const willRecord = Boolean(patientConsentOnFile && recordingConsentConfirmed);
+
     try {
-      const session = await apiClient.startCallSession(token, patientId, callType, language);
+      const session = await apiClient.startCallSession(token, patientId, callType, language, willRecord);
       setSessionId(session.id);
-      startAudioRecording();
+
+      const recAllowed = Boolean(session.recording_consent_granted);
+      if (recAllowed) {
+        // Acquire microphone & start MediaRecorder BEFORE first prompt plays
+        const recStart = await recorderRef.current.start(true, { headphonesMode });
+        setRecordingLifecycle(recStart.active ? 'RECORDING' : 'FAILED');
+        if (recStart.micStatus === 'denied') {
+          setMicPermissionDenied(true);
+          setMicAccessError(recStart.error || 'Microphone permission denied by browser.');
+        } else if (!recStart.micCaptured || !recStart.active) {
+          setMicAccessError(recStart.error || 'Microphone stream unavailable.');
+        }
+        if (!recStart.active && recStart.error) {
+          setRecordingErrorMsg(recStart.error);
+        }
+      } else {
+        await recorderRef.current.start(false);
+        setRecordingLifecycle('CONSENT_DECLINED');
+        setRecordingErrorMsg('Call recording disabled: patient recording consent not confirmed.');
+      }
+
       const initialStep = session.current_step_key || 'IDENTITY_CHECK';
       setStepKey(initialStep);
 
-      // Brief simulated ringing tone delay (1.2s)
+      // Brief simulated ringing tone delay (1.0s)
       setTimeout(() => {
-        const prompt = session.initial_prompt_text || 'Hello, I am calling from Apex Heart & Recovery Center.';
+        const rawPrompt = session.initial_prompt_text || 'Hello, I am calling from Apex Heart & Recovery Center.';
+        const prompt = recAllowed
+          ? `Note: With your consent, this call is being recorded for your care record. ${rawPrompt}`
+          : rawPrompt;
         setAgentPrompt(prompt);
         setTurnsHistory([
           {
@@ -470,7 +728,7 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
           }
         ]);
         speakAgentPrompt(prompt, language);
-      }, 1200);
+      }, 1000);
     } catch (err: any) {
       console.error('Call initialization failed:', err.message);
       setCallStatus('ERROR');
@@ -482,24 +740,35 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
     }
   };
 
-  // 7. Process Patient Speech Turn (Turn-Taking Handshake)
-  const handleSendSpeech = async (speechText: string) => {
+  // 7. Process Patient Speech or Typed Turn (Single-Submit Turn-Taking Handshake)
+  const handleSendSpeech = async (
+    speechText: string,
+    inputMethod: 'voice' | 'typed' = 'voice',
+    turnSeqOverride?: number
+  ) => {
     const trimmed = speechText.trim();
     if (!trimmed || !sessionId || isProcessingRef.current) return;
+    if (turnSeqOverride !== undefined && turnSeqOverride <= submittedTurnSeqRef.current) {
+      return;
+    }
+
+    const effectiveSeq = turnSeqOverride ?? ++activeTurnSeqRef.current;
+    submittedTurnSeqRef.current = effectiveSeq;
 
     isProcessingRef.current = true;
-    stopListening();
+    stopListening(true);
+    clearFailedTurnAudio();
     setCallStatus('PROCESSING');
     setUserSpeechInput('');
 
     const curStep = stepKey;
     setTurnsHistory((prev) => [
       ...prev,
-      { agent: '', patient: trimmed, step: curStep, timestamp: new Date().toLocaleTimeString() }
+      { agent: '', patient: trimmed, step: curStep, timestamp: new Date().toLocaleTimeString(), inputMethod }
     ]);
 
     try {
-      const res = await apiClient.processCallTurn(token, sessionId, trimmed);
+      const res = await apiClient.processCallTurn(token, sessionId, trimmed, inputMethod);
       const nextStep = res.next_step_key || res.step_key;
       setStepKey(nextStep);
       setAgentPrompt(res.agent_prompt_text);
@@ -508,12 +777,26 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
       const turnLang = (res.language || language) as 'en' | 'hi' | 'mr';
       if (res.language) setLanguage(turnLang);
 
-      // Update extracted clinical summary data
+      // Update extracted clinical summary data without inventing unassessed values
       if (res.extracted_data) {
+        const cmpGeneral =
+          res.extracted_data.comparison?.general ||
+          res.extracted_data.symptoms_preliminary?.comparison?.general;
         setClinicalSummary((prev) => ({
           ...prev,
-          vitals: { ...prev.vitals, ...(res.extracted_data.spo2 ? { SpO2: `${res.extracted_data.spo2}%` } : {}), ...(res.extracted_data.bp ? { BP: res.extracted_data.bp } : {}) },
-          symptoms: { ...prev.symptoms, ...(res.extracted_data.pain_level !== undefined ? { Pain: `${res.extracted_data.pain_level}/10` } : {}), ...(res.extracted_data.breathlessness ? { Breathlessness: res.extracted_data.breathlessness } : {}) },
+          vitals: {
+            ...prev.vitals,
+            ...(res.extracted_data.spo2 ? { SpO2: `${res.extracted_data.spo2}%` } : {}),
+            ...(res.extracted_data.bp ? { BP: res.extracted_data.bp } : {}),
+          },
+          symptoms: {
+            ...prev.symptoms,
+            ...(res.extracted_data.pain_level !== undefined && res.extracted_data.pain_level !== null
+              ? { Pain: `${res.extracted_data.pain_level}/10` }
+              : {}),
+            ...(res.extracted_data.breathlessness ? { Breathlessness: res.extracted_data.breathlessness } : {}),
+            ...(cmpGeneral ? { Comparison: String(cmpGeneral) } : {}),
+          },
           medication: { ...prev.medication, ...(res.extracted_data.medication ? res.extracted_data.medication : {}) }
         }));
       }
@@ -548,12 +831,15 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
 
       isProcessingRef.current = false;
 
+      const consentActive = Boolean(patientConsentOnFile && recordingConsentConfirmed);
       if (res.is_completed) {
         isCompletedRef.current = true;
-        setCallStatus('COMPLETED');
-        if (sessionId) stopAndUploadAudio(sessionId);
         setClinicalSummary((prev) => ({ ...prev, disposition: res.disposition || 'COMPLETED' }));
-        speakAgentPrompt(res.agent_prompt_text, turnLang);
+        if (consentActive) setRecordingLifecycle('PROCESSING');
+        speakAgentPrompt(res.agent_prompt_text, turnLang, () => {
+          setCallStatus('COMPLETED');
+          if (sessionId) stopAndUploadAudio(sessionId, consentActive);
+        });
       } else {
         speakAgentPrompt(res.agent_prompt_text, turnLang);
       }
@@ -566,22 +852,25 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
         { agent: errText, step: curStep, timestamp: new Date().toLocaleTimeString() }
       ]);
       setCallStatus('LISTENING');
-      if (!isMutedRef.current) startListening();
     }
   };
+  handleSendSpeechRef.current = handleSendSpeech;
 
   // 8. End Call & Summary Generation
-  const handleEndCall = () => {
+  const handleEndCall = async () => {
     isCompletedRef.current = true;
     stopSpeechSynthesis();
     stopListening();
-    if (sessionId) stopAndUploadAudio(sessionId);
     setCallStatus('COMPLETED');
     setClinicalSummary((prev) => ({ ...prev, disposition: 'ENDED_BY_USER' }));
     setTurnsHistory((prev) => [
       ...prev,
       { agent: '[CALL ENDED — CLINICAL RECOVERY DATA SAVED]', step: stepKey, timestamp: new Date().toLocaleTimeString() }
     ]);
+    if (sessionId) {
+      await apiClient.endCallSession(token, sessionId, callDurationRef.current).catch(() => {});
+      await stopAndUploadAudio(sessionId, Boolean(patientConsentOnFile && recordingConsentConfirmed));
+    }
   };
 
   // 9. Repeat Question / Ask Again
@@ -598,7 +887,7 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
       isCompletedRef.current = true;
       stopSpeechSynthesis();
       stopListening();
-      if (sessionId) stopAndUploadAudio(sessionId);
+      if (sessionId) stopAndUploadAudio(sessionId, Boolean(patientConsentOnFile && recordingConsentConfirmed));
       setCallStatus('COMPLETED');
 
       let demoMsg = `[SIMULATION] Call outcome: ${disposition}. `;
@@ -638,12 +927,9 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
                 <h3 id="call-sim-title" className="font-bold text-base tracking-tight">
                   Automated Voice Recovery Follow-up
                 </h3>
-                <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-400/20 text-amber-200 border border-amber-300/30 px-2 py-0.5 rounded-full">
-                  ₹0 Simulation Engine
-                </span>
               </div>
               <p className="text-xs text-indigo-200 mt-0.5">
-                Patient: <strong className="text-white">{activePatientName}</strong> • Real-time Web Speech Turn-Taking
+                Patient: <strong className="text-white">{activePatientName}</strong> • Voice &amp; Text Post-Discharge Check-in
               </p>
             </div>
           </div>
@@ -677,7 +963,10 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
                   const selId = e.target.value;
                   setPatientId(selId);
                   const p = patients.find(item => item.id === selId);
-                  if (p) setLanguage(p.lang);
+                  if (p) {
+                    setLanguage(p.lang);
+                    setRecordingConsentConfirmed(p.recordingConsent);
+                  }
                 }}
                 disabled={callStatus !== 'IDLE' && callStatus !== 'COMPLETED'}
                 className="bg-white border border-slate-300 rounded-lg px-2.5 py-1 font-medium text-slate-800 focus:ring-1 focus:ring-indigo-500"
@@ -707,6 +996,21 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
                 <option value="mr">Marathi (mr-IN)</option>
               </select>
             </div>
+
+            <label
+              className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer"
+              title="Preserves clean microphone audio without browser echo-cancellation clipping when wearing headphones"
+            >
+              <input
+                type="checkbox"
+                checked={headphonesMode}
+                disabled={callStatus !== 'IDLE' && callStatus !== 'COMPLETED'}
+                onChange={(e) => setHeadphonesMode(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <Headphones className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Headphones mode</span>
+            </label>
           </div>
 
           <div className="flex items-center space-x-2">
@@ -733,8 +1037,8 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
                   onClick={() => {
                     const next = !isMuted;
                     setIsMuted(next);
-                    if (next) stopListening();
-                    else if (callStatus === 'LISTENING') startListening();
+                    recorderRef.current.setMicMuted(next);
+                    if (next) stopListening(true);
                   }}
                   className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center space-x-1 border transition-colors ${
                     isMuted ? 'bg-amber-100 border-amber-300 text-amber-800' : 'bg-slate-100 border-slate-200 text-slate-700'
@@ -754,6 +1058,90 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
             )}
           </div>
         </div>
+
+        {/* Participant Recording Disclosure & Consent Check */}
+        <div className={`px-6 py-2 border-b text-[11px] flex items-center justify-between gap-2 ${
+          patientConsentOnFile
+            ? 'bg-emerald-50/70 border-emerald-200/70 text-emerald-900'
+            : 'bg-rose-50 border-rose-200 text-rose-800'
+        }`}>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={patientConsentOnFile && recordingConsentConfirmed}
+              disabled={!patientConsentOnFile || (callStatus !== 'IDLE' && callStatus !== 'COMPLETED')}
+              onChange={(e) => setRecordingConsentConfirmed(e.target.checked)}
+              className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+            />
+            <span>
+              {patientConsentOnFile
+                ? 'Recording Consent Confirmed: Both sides of this voice call will be recorded privately for clinical care & patient playback.'
+                : 'Call recording disabled: Patient has withheld call_recording consent in their consent record.'}
+            </span>
+          </label>
+          {recordingLifecycle === 'RECORDING' && (
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div className="flex items-center gap-1 text-[10px] font-semibold">
+                <Mic className={`w-3 h-3 ${micDisconnected ? 'text-rose-600' : hasMicSignal ? 'text-emerald-600' : 'text-amber-600'}`} />
+                <div className="w-14 h-1.5 bg-slate-200 rounded-full overflow-hidden" title="Live patient microphone signal level">
+                  <div
+                    className={`h-full transition-all duration-75 ${hasMicSignal ? 'bg-emerald-500' : 'bg-amber-400'}`}
+                    style={{ width: `${Math.max(4, Math.round(micLevel * 100))}%` }}
+                  />
+                </div>
+                <span className={micDisconnected ? 'text-rose-700' : hasMicSignal ? 'text-emerald-700' : 'text-amber-700'}>
+                  {micDisconnected
+                    ? 'Mic Lost'
+                    : isMuted || micOsMuted
+                    ? 'Mic Muted'
+                    : hasMicSignal
+                    ? 'Mic Audio OK'
+                    : 'Mic Silent'}
+                </span>
+              </div>
+              <span className={`font-bold flex items-center gap-1 ${
+                hasMicSignal && hasAiAudio ? 'text-rose-600 animate-pulse' : 'text-amber-700'
+              }`}>
+                <Radio className="w-3.5 h-3.5" />
+                <span>{hasMicSignal && hasAiAudio ? 'REC (Both Sides)' : 'REC (Waiting for Both Sides)'}</span>
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Truthful Per-Language Speech Recognition (STT) & Prompt TTS Capability Notice */}
+        {(() => {
+          const activeCap = speechCaps?.[language];
+          const sttLang = language === 'hi' ? 'hi-IN' : language === 'mr' ? 'mr-IN' : 'en-IN';
+          if (!activeCap && !sttError && !ttsError) return null;
+          const hasLimitation = activeCap && !activeCap.native_voice_available;
+          return (
+            <div className={`px-6 py-2 border-b text-[11px] space-y-0.5 ${
+              sttError || ttsError
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : hasLimitation
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-slate-50 border-slate-200 text-slate-600'
+            }`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong>Prompt Audio (TTS):</strong>{' '}
+                  {activeCap?.native_voice_available
+                    ? `${activeCap.voice_name} (recordable ${language.toUpperCase()})`
+                    : activeCap?.limitation || `Native ${language.toUpperCase()} prompt voice unavailable; text input remains available`}
+                </span>
+                <span>
+                  <strong>Speech Input (STT):</strong>{' '}
+                  {sttError
+                    ? `Attention (${sttLang})`
+                    : `${sttLang} (${!speechSupported || sttFatalRef ? 'Captured Mic Audio -> Server STT' : 'Live Mic + Server STT'})`}
+                </span>
+              </div>
+              {sttError && <p className="font-semibold text-rose-700">{sttError}</p>}
+              {ttsError && <p className="font-semibold text-rose-700">{ttsError}</p>}
+            </div>
+          );
+        })()}
 
         {/* Turn-Taking Dynamic Lifecycle Banner */}
         {callStatus !== 'IDLE' && (
@@ -783,12 +1171,18 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
               {callStatus === 'LISTENING' && (
                 <>
                   <span className="relative flex h-3 w-3">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+                    <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${isTurnRecording ? 'bg-emerald-400' : 'bg-slate-400'}`}></span>
+                    <span className={`relative inline-flex rounded-full h-3 w-3 ${isTurnRecording ? 'bg-emerald-500' : 'bg-slate-500'}`}></span>
                   </span>
                   <span className="font-bold text-emerald-900 flex items-center gap-1">
-                    <Mic className="w-3.5 h-3.5 text-emerald-600 animate-pulse" />
-                    <span>Listening to Patient... Speak now or select an option below</span>
+                    <Mic className={`w-3.5 h-3.5 ${isTurnRecording ? 'text-emerald-600 animate-pulse' : 'text-slate-500'}`} />
+                    <span>
+                      {isTurnRecording
+                        ? speechDetectedInTurn
+                          ? 'Listening & capturing your voice... Pause or click "Finish speaking"'
+                          : 'Listening for your voice... Speak now, or type your answer below'
+                        : 'Ready for your reply — Click "Speak your answer" or type below'}
+                    </span>
                   </span>
                 </>
               )}
@@ -845,7 +1239,7 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
           <div className="bg-amber-50 border-b border-amber-200 px-6 py-2 text-xs text-amber-800 flex items-center justify-between">
             <span className="flex items-center gap-1.5">
               <Info className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span>No speech detected. Speak now, choose a quick reply below, or click Repeat Question.</span>
+              <span>No speech detected yet. Click Speak your answer when ready, type below, or repeat the question.</span>
             </span>
             <button
               onClick={handleRepeatQuestion}
@@ -856,12 +1250,18 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
           </div>
         )}
 
-        {/* Microphone Permission Warning */}
-        {micPermissionDenied && (
+        {/* Microphone Permission / Hardware / Silence Warning */}
+        {(micPermissionDenied || micAccessError || micDisconnected || micOsMuted) && (
           <div className="bg-rose-50 border-b border-rose-200 px-6 py-2 text-xs text-rose-800 flex items-center justify-between">
             <span className="flex items-center gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-              <span>Microphone permission denied by browser. You can still use the quick reply buttons or text box below.</span>
+              <span>
+                {micDisconnected
+                  ? 'Microphone disconnected mid-call. Patient voice is not being recorded.'
+                  : micOsMuted
+                  ? 'Microphone appears muted by OS or headset hardware switch.'
+                  : micAccessError || 'Microphone permission denied by browser. Quick replies work, but patient voice will not be recorded.'}
+              </span>
             </span>
           </div>
         )}
@@ -905,8 +1305,10 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
                 {t.patient && (
                   <div className="flex items-start justify-end space-x-2.5">
                     <div className="bg-indigo-600 text-white rounded-2xl rounded-tr-xs px-4 py-3 shadow-xs max-w-[85%] text-xs leading-relaxed">
-                      <div className="flex items-center justify-between mb-1 text-[10px] text-indigo-200">
-                        <span>Patient Voice Response</span>
+                      <div className="flex items-center justify-between gap-2 mb-1 text-[10px] text-indigo-200">
+                        <span className="font-semibold">
+                          {t.inputMethod === 'typed' ? 'Typed by patient' : 'Recorded voice (mic)'}
+                        </span>
                         <span>{t.timestamp}</span>
                       </div>
                       <p className="font-normal">{t.patient}</p>
@@ -960,47 +1362,81 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
                 <div className="p-2.5 bg-slate-50 rounded-xl">
                   <span className="text-[10px] text-slate-500 font-semibold block uppercase">Symptoms</span>
                   <div className="mt-1 space-y-0.5">
-                    <p className="font-bold text-slate-800">Pain: {clinicalSummary.symptoms.Pain || '0/10 (None)'}</p>
-                    <p className="text-slate-600 text-[11px]">{clinicalSummary.symptoms.Breathlessness || 'No shortness of breath'}</p>
+                    <p className="font-bold text-slate-800">Pain: {clinicalSummary.symptoms.Pain || 'Not assessed'}</p>
+                    <p className="text-slate-600 text-[11px]">{clinicalSummary.symptoms.Breathlessness || 'Breathlessness: Not assessed'}</p>
+                    {clinicalSummary.symptoms.Comparison && (
+                      <p className="text-emerald-700 text-[11px] font-medium capitalize">
+                        Status vs yesterday: {clinicalSummary.symptoms.Comparison}
+                      </p>
+                    )}
                   </div>
                 </div>
 
                 <div className="p-2.5 bg-slate-50 rounded-xl">
                   <span className="text-[10px] text-slate-500 font-semibold block uppercase">Medication</span>
                   <div className="mt-1 space-y-0.5">
-                    <p className="font-bold text-slate-800">{clinicalSummary.medication.status ? `Status: ${clinicalSummary.medication.status}` : 'Dose Confirmed'}</p>
-                    <p className="text-slate-600 text-[11px]">{clinicalSummary.medication.name || 'Prescription Schedule'}</p>
+                    <p className="font-bold text-slate-800">
+                      {clinicalSummary.medication.status ? `Status: ${clinicalSummary.medication.status}` : 'Not recorded yet'}
+                    </p>
+                    <p className="text-slate-600 text-[11px]">
+                      {clinicalSummary.medication.name || 'No medication dose logged'}
+                    </p>
                   </div>
                 </div>
               </div>
 
               {/* Call Audio Recording Playback (CV-08) */}
-              <div className="p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-1.5">
+              <div className="p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-indigo-900 flex items-center gap-1.5">
                     <Volume2 className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Call Audio Recording (CV-08)</span>
-                  </span>
-                  {audioUploaded ? (
-                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                      ✓ Uploaded to Backend Storage
+                    <span>
+                      {recordingLifecycle === 'READY'
+                        ? recordedBothSides
+                          ? 'Saved Call Audio Recording (Both Sides)'
+                          : 'Saved Call Audio Recording (One Side Only)'
+                        : 'Saved Call Audio Recording'}
                     </span>
-                  ) : audioRecordingActive ? (
+                  </span>
+                  {recordingLifecycle === 'READY' ? (
+                    recordedBothSides ? (
+                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                        ✓ Both Sides Captured
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                        ⚠ Patient Mic Audio Missing
+                      </span>
+                    )
+                  ) : recordingLifecycle === 'PROCESSING' || recordingLifecycle === 'RECORDING' ? (
                     <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200 animate-pulse">
                       Processing recording...
                     </span>
+                  ) : recordingLifecycle === 'FAILED' ? (
+                    <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
+                      Recording failed
+                    </span>
+                  ) : recordingLifecycle === 'CONSENT_DECLINED' ? (
+                    <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+                      Consent declined
+                    </span>
                   ) : (
                     <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                      Archived in Session
+                      No recording
                     </span>
                   )}
                 </div>
-                {sessionId && (
-                  <audio
-                    controls
-                    preload="metadata"
-                    src={apiClient.getCallAudioStreamUrl(sessionId)}
-                    className="w-full h-8 mt-1"
+                {recordingErrorMsg && (recordingLifecycle === 'FAILED' || (recordingLifecycle === 'READY' && !recordedBothSides)) && (
+                  <p className={`text-[11px] ${recordingLifecycle === 'FAILED' ? 'text-rose-700' : 'text-amber-800'}`}>
+                    {recordingErrorMsg}
+                  </p>
+                )}
+                {sessionId && recordingLifecycle === 'READY' && (
+                  <AuthenticatedAudioPlayer
+                    token={token}
+                    recordingId={recordingId}
+                    sessionId={sessionId}
+                    autoFetch
                   />
                 )}
               </div>
@@ -1010,63 +1446,115 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
 
         {/* Patient Response Options & Controls */}
         <div className="p-4 bg-white border-t border-slate-200 space-y-3">
-          
-          {/* Quick-Response Speech Chips (Accessible for test or impaired speech) */}
+          {/* Preserved Audio Clip When STT Needs Retry */}
+          {failedTurnAudioUrl && callStatus !== 'IDLE' && callStatus !== 'COMPLETED' && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <Play className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                <span className="font-semibold text-amber-900">Captured audio saved:</span>
+                <audio controls src={failedTurnAudioUrl} className="h-7 max-w-[210px]" />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleRetryFailedAudio}
+                  disabled={callStatus === 'PROCESSING'}
+                  className="bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white text-[11px] font-semibold px-2.5 py-1 rounded-lg transition-colors"
+                >
+                  Retry Recognition
+                </button>
+                <button
+                  type="button"
+                  onClick={clearFailedTurnAudio}
+                  className="bg-white hover:bg-slate-100 border border-amber-300 text-amber-900 text-[11px] font-semibold px-2 py-1 rounded-lg"
+                >
+                  Discard
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Primary Controls: Speak Your Answer OR Type & Send */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            {isTurnRecording ? (
+              <button
+                type="button"
+                onClick={() => finishVoiceAnswerCapture('manual')}
+                disabled={callStatus === 'IDLE' || callStatus === 'COMPLETED' || callStatus === 'PROCESSING' || callStatus === 'CONNECTING' || isMuted}
+                className="bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 text-white text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors shrink-0 shadow-xs"
+              >
+                <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                <span>Finish speaking</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={startListening}
+                disabled={callStatus === 'IDLE' || callStatus === 'COMPLETED' || callStatus === 'PROCESSING' || callStatus === 'CONNECTING' || callStatus === 'AI_SPEAKING' || isMuted}
+                className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors shrink-0 shadow-xs"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>Speak your answer</span>
+              </button>
+            )}
+
+            <div className="flex-1 flex items-center space-x-2">
+              <input
+                type="text"
+                placeholder={
+                  callStatus === 'AI_SPEAKING'
+                    ? 'AI is speaking... Please wait for question to finish'
+                    : callStatus === 'PROCESSING'
+                    ? 'Processing your reply...'
+                    : callStatus === 'COMPLETED'
+                    ? 'Call ended. Start a new call above to begin another check-in.'
+                    : callStatus === 'IDLE'
+                    ? 'Start check-in call above to begin...'
+                    : `Type your reply in ${language === 'mr' ? 'Marathi' : language === 'hi' ? 'Hindi' : 'English'} or click Speak your answer...`
+                }
+                value={userSpeechInput}
+                disabled={callStatus === 'IDLE' || callStatus === 'COMPLETED' || callStatus === 'PROCESSING' || callStatus === 'CONNECTING' || callStatus === 'AI_SPEAKING'}
+                onChange={(e) => setUserSpeechInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleSendSpeech(userSpeechInput, 'typed')}
+                className="flex-1 border border-slate-300 rounded-xl px-3.5 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
+              />
+              <button
+                type="button"
+                onClick={() => handleSendSpeech(userSpeechInput, 'typed')}
+                disabled={callStatus === 'IDLE' || callStatus === 'COMPLETED' || callStatus === 'PROCESSING' || callStatus === 'AI_SPEAKING' || !userSpeechInput.trim()}
+                className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition-colors shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Send</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Optional Prepared Suggestions (Collapsed by default so conversation uses real voice or typed text) */}
           {callStatus !== 'IDLE' && callStatus !== 'COMPLETED' && (
-            <div>
-              <p className="text-[11px] font-semibold text-slate-500 mb-1.5 flex items-center justify-between">
-                <span className="flex items-center space-x-1">
-                  <Sparkles className="w-3 h-3 text-indigo-600" />
-                  <span>Suggested Responses for {stepKey.replace('_', ' ')} ({language.toUpperCase()}):</span>
-                </span>
-                <span className="text-[10px] text-slate-400">Click any option or speak into microphone</span>
-              </p>
-              <div className="flex flex-wrap gap-1.5">
+            <details className="text-[11px] text-slate-500">
+              <summary className="cursor-pointer font-semibold text-slate-500 hover:text-indigo-700 flex items-center gap-1 select-none">
+                <ChevronDown className="w-3.5 h-3.5" />
+                <Sparkles className="w-3 h-3 text-indigo-500" />
+                <span>Optional suggested replies ({language.toUpperCase()})</span>
+              </summary>
+              <div className="flex flex-wrap gap-1.5 mt-2">
                 {(quickResponses[stepKey]?.[language] || quickResponses[stepKey]?.['en'] || [
                   'Yes', 'No', 'I am feeling better today', 'Doctor se baat karao'
                 ]).map((chip, idx) => (
                   <button
                     key={idx}
-                    onClick={() => handleSendSpeech(chip)}
+                    type="button"
+                    onClick={() => handleSendSpeech(chip, 'typed')}
                     disabled={callStatus === 'PROCESSING' || callStatus === 'AI_SPEAKING'}
                     className="text-[11px] bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 border border-slate-200 text-slate-700 px-2.5 py-1 rounded-lg transition-colors disabled:opacity-50"
                   >
-                    "{chip}"
+                    &quot;{chip}&quot;
                   </button>
                 ))}
               </div>
-            </div>
+            </details>
           )}
-
-          {/* Manual Input Fallback */}
-          <div className="flex items-center space-x-2">
-            <input
-              type="text"
-              placeholder={
-                callStatus === 'AI_SPEAKING'
-                  ? "AI is speaking... Please wait for question to complete"
-                  : callStatus === 'LISTENING'
-                  ? "Microphone is listening... Speak now or type response here"
-                  : callStatus === 'PROCESSING'
-                  ? "Processing turn..."
-                  : callStatus === 'COMPLETED'
-                  ? "Call ended. Start a new call above to begin another check-in."
-                  : "Start check-in call above to begin voice dialogue..."
-              }
-              value={userSpeechInput}
-              disabled={callStatus === 'IDLE' || callStatus === 'COMPLETED' || callStatus === 'PROCESSING' || callStatus === 'CONNECTING'}
-              onChange={(e) => setUserSpeechInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSendSpeech(userSpeechInput)}
-              className="flex-1 border border-slate-300 rounded-xl px-4 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
-            />
-            <button
-              onClick={() => handleSendSpeech(userSpeechInput)}
-              disabled={callStatus === 'IDLE' || callStatus === 'COMPLETED' || callStatus === 'PROCESSING' || !userSpeechInput.trim()}
-              className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-semibold px-4 py-2 rounded-xl transition-colors shrink-0"
-            >
-              Send Speech
-            </button>
-          </div>
 
           {/* Carrier Failure Simulation Testing Bar */}
           {callStatus !== 'IDLE' && callStatus !== 'COMPLETED' && (

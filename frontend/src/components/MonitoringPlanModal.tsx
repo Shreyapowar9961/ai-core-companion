@@ -135,7 +135,7 @@ export const MonitoringPlanModal: React.FC<MonitoringPlanModalProps> = ({
               </h3>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Patient: <strong>{patientName}</strong> · Automated Database-Persisted Task Generation (Phase 3)
+              Patient: <strong>{patientName}</strong> · Automated Recovery Check-in Schedule
             </p>
           </div>
           <button

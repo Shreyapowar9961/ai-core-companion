@@ -17,23 +17,37 @@ class TwilioCallChannel(CallChannel):
     }
 
     def __init__(self):
+        self.provider = settings.TELEPHONY_PROVIDER
         self.account_sid = settings.TWILIO_ACCOUNT_SID
         self.auth_token = settings.TWILIO_AUTH_TOKEN
         self.from_phone = settings.TWILIO_PHONE_NUMBER
         self.webhook_base = settings.TWILIO_WEBHOOK_URL
+
+    def has_real_credentials(self) -> bool:
+        return (
+            self.provider == "twilio"
+            and bool(self.account_sid)
+            and bool(self.auth_token)
+            and not self.account_sid.startswith("AC_demo")
+            and not self.account_sid.startswith("AC_your")
+            and not self.auth_token.startswith("demo_")
+            and not self.auth_token.startswith("your_")
+        )
 
     async def initiate_outbound_call(
         self,
         to_phone: str,
         session_id: str,
         webhook_url: str,
-        language: str = "en"
+        language: str = "en",
+        record_call: bool = True
     ) -> Dict[str, Any]:
         """
         Initiates outbound telephone call via Twilio REST API.
+        Enables dual-channel recording when patient consent is granted so both sides are captured.
         """
-        if not self.account_sid or not self.auth_token:
-            # Operational demo fallback
+        if not self.has_real_credentials():
+            # Operational demo / simulation fallback
             return {
                 "success": True,
                 "provider": "twilio_mock",
@@ -44,14 +58,23 @@ class TwilioCallChannel(CallChannel):
             }
 
         url = f"https://api.twilio.com/2010-04-01/Accounts/{self.account_sid}/Calls.json"
+        base_prefix = webhook_url.rsplit("/webhook", 1)[0] if "/webhook" in webhook_url else webhook_url.rstrip("/")
         data = {
             "To": to_phone,
             "From": self.from_phone,
             "Url": f"{webhook_url}?session_id={session_id}&lang={language}",
-            "StatusCallback": f"{webhook_url}/status?session_id={session_id}",
+            "StatusCallback": f"{base_prefix}/status?session_id={session_id}",
             "StatusCallbackEvent": ["initiated", "ringing", "answered", "completed"],
             "Timeout": 30
         }
+        if record_call:
+            data.update({
+                "Record": "true",
+                "RecordingChannels": "dual",
+                "RecordingTrack": "both",
+                "RecordingStatusCallback": f"{base_prefix}/recording-status?session_id={session_id}",
+                "RecordingStatusCallbackEvent": ["in-progress", "completed", "absent"],
+            })
 
         async with httpx.AsyncClient() as client:
             resp = await client.post(

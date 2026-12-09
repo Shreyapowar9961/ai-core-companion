@@ -64,7 +64,7 @@ export const CommunicationPreviewModal: React.FC<CommunicationPreviewModalProps>
           <div>
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
-                ₹0 Local Simulation
+                Message Preview
               </span>
             </div>
             <h3 id="comm-preview-title" className="text-lg font-bold text-slate-900 mt-1">
@@ -121,7 +121,7 @@ export const CommunicationPreviewModal: React.FC<CommunicationPreviewModalProps>
                   {t.sim_sms_status}
                 </p>
                 <p className="text-[11px] text-amber-800/90 mt-0.5 leading-normal">
-                  This message is rendered inside the application as a safe ₹0 local preview. No real SMS carrier API request was dispatched.
+                  This message is rendered locally as a preview. No external SMS carrier request was sent.
                 </p>
               </div>
             </div>

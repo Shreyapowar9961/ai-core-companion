@@ -195,10 +195,23 @@ python worker/worker.py
 In a third terminal:
 ```bash
 cd frontend
-pnpm install
-pnpm run dev
+npm install
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
-Open `http://localhost:5173` in your browser.
+Open `http://127.0.0.1:5173` in your browser.
+
+#### Windows Local Demo Ports (8001 Backend / 5173 Frontend / 8002 Signed Media Proxy)
+On Windows hosts where port `8000` is reserved, run FastAPI on port `8001` (`frontend/vite.config.ts` proxies `/api` to `http://localhost:8001`):
+```powershell
+# Terminal 1 — Backend (from backend/)
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+
+# Terminal 2 — Frontend (from frontend/)
+npm run dev -- --host 127.0.0.1 --port 5173
+
+# Terminal 3 — Signed Media Proxy for WhatsApp MP3 delivery (from backend/)
+python scripts/start_signed_media_proxy.py --host 127.0.0.1 --port 8002 --backend http://127.0.0.1:8001
+```
 
 ---
 

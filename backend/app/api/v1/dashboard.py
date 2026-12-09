@@ -234,60 +234,90 @@ def get_dashboard_summary(
     if current_user.role == UserRole.CLINICIAN and fac:
         pt_stmt = pt_stmt.where(Patient.facility_id == fac)
     patients = db.execute(pt_stmt).scalars().all()
+    patient_ids = [p.id for p in patients]
+    scope_by_patients = (current_user.role == UserRole.CLINICIAN and bool(fac))
     active_count = sum(1 for p in patients if p.status == "ACTIVE")
     draft_count = sum(1 for p in patients if p.status == "DRAFT")
     completed_count = sum(1 for p in patients if p.status == "COMPLETED")
 
-    al_stmt = select(Alert).where(Alert.status.in_(["OPEN", "ACKNOWLEDGED", "ESCALATED"]))
-    alerts = db.execute(al_stmt).scalars().all()
+    if scope_by_patients and not patient_ids:
+        alerts = []
+        missed_meds_count = 0
+        today_meds = []
+        adherence_rate = None
+        upcoming_appts_count = 0
+        upcoming_checkins_count = 0
+        overdue_checkins_count = 0
+        requiring_review_tasks = 0
+        recent_feedbacks = []
+    else:
+        al_stmt = select(Alert).where(Alert.status.in_(["OPEN", "ACKNOWLEDGED", "ESCALATED"]))
+        if scope_by_patients:
+            al_stmt = al_stmt.where(Alert.patient_id.in_(patient_ids))
+        alerts = db.execute(al_stmt).scalars().all()
+
+        since_yesterday = datetime.utcnow() - timedelta(hours=24)
+        med_stmt = select(MedicationLog).where(
+            MedicationLog.scheduled_time >= since_yesterday,
+            MedicationLog.status.in_(["MISSED", "DEFERRED"])
+        )
+        if scope_by_patients:
+            med_stmt = med_stmt.where(MedicationLog.patient_id.in_(patient_ids))
+        missed_meds_count = len(db.execute(med_stmt).scalars().all())
+
+        today_start = datetime.combine(date.today(), datetime.min.time())
+        today_meds_stmt = select(MedicationLog).where(MedicationLog.scheduled_time >= today_start)
+        if scope_by_patients:
+            today_meds_stmt = today_meds_stmt.where(MedicationLog.patient_id.in_(patient_ids))
+        today_meds = db.execute(today_meds_stmt).scalars().all()
+
+        # Calculate 7-day cohort adherence consistent with priority queue
+        active_cohort = [p for p in patients if p.status == "ACTIVE"]
+        if active_cohort:
+            cohort_adherences = [calculate_patient_7d_adherence(db, p.id) for p in active_cohort]
+            adherence_rate = round(sum(cohort_adherences) / len(cohort_adherences), 1)
+        elif today_meds:
+            taken = sum(1 for m in today_meds if m.status == "TAKEN")
+            adherence_rate = round((taken / len(today_meds)) * 100.0, 1)
+        else:
+            adherence_rate = None
+
+        next_48h = datetime.utcnow() + timedelta(hours=48)
+        appt_stmt = select(Appointment).where(
+            Appointment.scheduled_time >= datetime.utcnow(),
+            Appointment.scheduled_time <= next_48h,
+            Appointment.status != "DECLINED"
+        )
+        if scope_by_patients:
+            appt_stmt = appt_stmt.where(Appointment.patient_id.in_(patient_ids))
+        upcoming_appts_count = len(db.execute(appt_stmt).scalars().all())
+
+        pending_tasks_stmt = select(CheckinTask).where(CheckinTask.status == "PENDING")
+        if scope_by_patients:
+            pending_tasks_stmt = pending_tasks_stmt.where(CheckinTask.patient_id.in_(patient_ids))
+        upcoming_checkins_count = len(db.execute(pending_tasks_stmt).scalars().all())
+
+        overdue_tasks_stmt = select(CheckinTask).where(
+            (CheckinTask.status == "EXPIRED") | (CheckinTask.category == "UNANSWERED")
+        )
+        if scope_by_patients:
+            overdue_tasks_stmt = overdue_tasks_stmt.where(CheckinTask.patient_id.in_(patient_ids))
+        overdue_checkins_count = len(db.execute(overdue_tasks_stmt).scalars().all())
+
+        requiring_review_stmt = select(CheckinTask).where(CheckinTask.category == "NEEDS_CLINICIAN_REVIEW")
+        if scope_by_patients:
+            requiring_review_stmt = requiring_review_stmt.where(CheckinTask.patient_id.in_(patient_ids))
+        requiring_review_tasks = len(db.execute(requiring_review_stmt).scalars().all())
+
+        recent_fb_stmt = select(PatientFeedback)
+        if scope_by_patients:
+            recent_fb_stmt = recent_fb_stmt.where(PatientFeedback.patient_id.in_(patient_ids))
+        recent_fb_stmt = recent_fb_stmt.order_by(desc(PatientFeedback.created_at)).limit(5)
+        recent_feedbacks = db.execute(recent_fb_stmt).scalars().all()
+
     critical_alerts = sum(1 for a in alerts if a.severity == "CRITICAL")
     high_alerts = sum(1 for a in alerts if a.severity == "HIGH")
     medium_alerts = sum(1 for a in alerts if a.severity == "MEDIUM")
-
-    since_yesterday = datetime.utcnow() - timedelta(hours=24)
-    med_stmt = select(MedicationLog).where(
-        MedicationLog.scheduled_time >= since_yesterday,
-        MedicationLog.status.in_(["MISSED", "DEFERRED"])
-    )
-    missed_meds_count = len(db.execute(med_stmt).scalars().all())
-
-    today_start = datetime.combine(date.today(), datetime.min.time())
-    today_meds_stmt = select(MedicationLog).where(MedicationLog.scheduled_time >= today_start)
-    today_meds = db.execute(today_meds_stmt).scalars().all()
-    
-    # Calculate 7-day cohort adherence consistent with priority queue
-    active_cohort = [p for p in patients if p.status == "ACTIVE"]
-    if active_cohort:
-        cohort_adherences = [calculate_patient_7d_adherence(db, p.id) for p in active_cohort]
-        adherence_rate = round(sum(cohort_adherences) / len(cohort_adherences), 1)
-    elif today_meds:
-        taken = sum(1 for m in today_meds if m.status == "TAKEN")
-        adherence_rate = round((taken / len(today_meds)) * 100.0, 1)
-    else:
-        adherence_rate = None
-
-    next_48h = datetime.utcnow() + timedelta(hours=48)
-    appt_stmt = select(Appointment).where(
-        Appointment.scheduled_time >= datetime.utcnow(),
-        Appointment.scheduled_time <= next_48h,
-        Appointment.status != "DECLINED"
-    )
-    upcoming_appts_count = len(db.execute(appt_stmt).scalars().all())
-
-    # Phase 6 Enhancements: Check-ins, Tasks & Feedback from real database records
-    pending_tasks_stmt = select(CheckinTask).where(CheckinTask.status == "PENDING")
-    upcoming_checkins_count = len(db.execute(pending_tasks_stmt).scalars().all())
-
-    overdue_tasks_stmt = select(CheckinTask).where(
-        (CheckinTask.status == "EXPIRED") | (CheckinTask.category == "UNANSWERED")
-    )
-    overdue_checkins_count = len(db.execute(overdue_tasks_stmt).scalars().all())
-
-    requiring_review_stmt = select(CheckinTask).where(CheckinTask.category == "NEEDS_CLINICIAN_REVIEW")
-    requiring_review_tasks = len(db.execute(requiring_review_stmt).scalars().all())
-
-    recent_fb_stmt = select(PatientFeedback).order_by(desc(PatientFeedback.created_at)).limit(5)
-    recent_feedbacks = db.execute(recent_fb_stmt).scalars().all()
 
     return {
         "active_patients": active_count,

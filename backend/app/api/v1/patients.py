@@ -7,11 +7,13 @@ from datetime import datetime, date
 from app.core.database import get_db
 from app.core.security import get_current_user, AuthUser, UserRole, require_roles, verify_patient_access
 from app.core.audit import log_audit_event, log_config_audit
+from app.core.phone_utils import validate_international_whatsapp_number, normalize_strip_phone, mask_phone_number
 from app.models.patient import Patient, Facility, Caregiver, Consent, CarePlan
 from app.models.clinical import MedicationSchedule, VitalsThreshold
 from app.schemas.patient import (
     PatientRegisterRequest, PatientUpdateRequest, PatientResponse,
-    CaregiverCreate, ConsentCreate, PatientPauseResumeRequest, ConsentWithdrawRequest
+    CaregiverCreate, CaregiverUpdateRequest, CaregiverResponse,
+    ConsentCreate, PatientPauseResumeRequest, ConsentWithdrawRequest
 )
 from app.services.fhir_service import FHIRService, FHIRValidationError, FHIRDuplicateError
 
@@ -53,6 +55,7 @@ def register_patient(
         dob=req.dob,
         gender=req.gender,
         phone=req.phone,
+        whatsapp_number=req.whatsapp_number,
         email=req.email,
         address=req.address,
         emergency_contact_phone=req.emergency_contact_phone,
@@ -99,6 +102,7 @@ def register_patient(
             name=cg_data.name,
             relationship=cg_data.relationship,
             phone=cg_data.phone,
+            whatsapp_number=cg_data.whatsapp_number,
             email=cg_data.email,
             is_authorized=cg_data.is_authorized,
             consented_channels=cg_data.consented_channels,
@@ -202,6 +206,113 @@ def get_patient_profile(
 
     verify_patient_access(patient_id, current_user, patient.facility_id, db=db)
     return patient
+
+@router.patch("/{patient_id}", response_model=PatientResponse)
+@router.put("/{patient_id}", response_model=PatientResponse)
+def update_patient_profile(
+    patient_id: str,
+    req: PatientUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(require_roles([UserRole.CLINICIAN, UserRole.ADMIN]))
+):
+    """
+    Update patient contact/operational details (including phone or international WhatsApp number).
+    """
+    patient = db.get(Patient, patient_id)
+    if not patient:
+        raise HTTPException(status_code=404, detail="Patient not found")
+
+    verify_patient_access(patient_id, current_user, patient.facility_id, db=db)
+
+    updates = req.model_dump(exclude_unset=True) if hasattr(req, "model_dump") else req.dict(exclude_unset=True)
+    for field, val in updates.items():
+        if hasattr(patient, field):
+            setattr(patient, field, val)
+
+    patient.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(patient)
+
+    log_audit_event(
+        db=db,
+        event_type="PATIENT_PROFILE_UPDATED",
+        actor_id=current_user.id,
+        actor_role=current_user.role.value,
+        resource="patient",
+        details={"updated_fields": list(updates.keys())},
+        patient_id=patient.id
+    )
+    return patient
+
+
+@router.patch("/{patient_id}/caregivers/{caregiver_id}", response_model=CaregiverResponse)
+def update_caregiver_contact_and_consent(
+    patient_id: str,
+    caregiver_id: str,
+    req: CaregiverUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(require_roles([UserRole.CLINICIAN, UserRole.ADMIN]))
+):
+    """
+    Update a linked caretaker's WhatsApp number and explicit WhatsApp channel opt-in.
+    Enforces facility-scoped patient access and keeps patient caregiver_disclosure consent separate.
+    """
+    patient = db.get(Patient, patient_id)
+    if not patient:
+        raise HTTPException(status_code=404, detail="Patient not found")
+
+    verify_patient_access(patient_id, current_user, patient.facility_id, db=db)
+
+    cg = db.get(Caregiver, caregiver_id)
+    if not cg or cg.patient_id != patient_id:
+        raise HTTPException(status_code=404, detail="Caregiver not found for this patient")
+
+    updated_fields: List[str] = []
+
+    if req.whatsapp_number is not None:
+        raw_wa = req.whatsapp_number.strip()
+        if raw_wa:
+            valid, _digits, err = validate_international_whatsapp_number(
+                raw_wa, None, subject_label="Caretaker"
+            )
+            if not valid:
+                raise HTTPException(status_code=400, detail=err or "Invalid international WhatsApp number.")
+            cg.whatsapp_number = normalize_strip_phone(raw_wa)
+        else:
+            cg.whatsapp_number = None
+        updated_fields.append("whatsapp_number")
+
+    if req.phone is not None and req.phone.strip():
+        cg.phone = req.phone.strip()
+        updated_fields.append("phone")
+
+    if req.whatsapp_opt_in is not None:
+        existing_channels = [
+            str(ch) for ch in (cg.consented_channels or []) if str(ch).upper() != "WHATSAPP"
+        ]
+        if req.whatsapp_opt_in:
+            existing_channels.append("WHATSAPP")
+        cg.consented_channels = list(existing_channels)
+        updated_fields.append("consented_channels")
+
+    db.commit()
+    db.refresh(cg)
+
+    log_audit_event(
+        db=db,
+        event_type="CAREGIVER_WHATSAPP_UPDATED",
+        actor_id=current_user.id,
+        actor_role=current_user.role.value,
+        resource="caregiver",
+        details={
+            "caregiver_id": cg.id,
+            "updated_fields": updated_fields,
+            "whatsapp_opt_in": any(str(ch).upper() == "WHATSAPP" for ch in (cg.consented_channels or [])),
+            "masked_whatsapp": mask_phone_number(cg.whatsapp_number),
+        },
+        patient_id=patient.id,
+    )
+    return cg
 
 @router.post("/{patient_id}/pause")
 def pause_patient(

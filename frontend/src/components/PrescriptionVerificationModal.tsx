@@ -127,7 +127,7 @@ export const PrescriptionVerificationModal: React.FC<PrescriptionVerificationMod
               </h3>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Patient: <strong>{patientName}</strong> · Free Local Tesseract OCR (₹0 External Cost)
+              Patient: <strong>{patientName}</strong> · Automated Medication Extraction
             </p>
           </div>
           <button
@@ -317,7 +317,7 @@ export const PrescriptionVerificationModal: React.FC<PrescriptionVerificationMod
                 ) : (
                   <>
                     <ShieldCheck className="w-4 h-4" />
-                    <span>Approve & Activate Medication Schedule (Phase 4)</span>
+                    <span>Approve & Activate Medication Schedule</span>
                   </>
                 )}
               </button>

@@ -12,7 +12,15 @@ export const LoginPage: React.FC = () => {
   const location = useLocation();
   const { login } = useAuth();
 
-  const [mode, setMode] = useState<'staff' | 'patient'>('staff');
+  const searchParams = new URLSearchParams(location.search);
+  const queryNext = searchParams.get('next');
+  const stateFrom = (location.state as any)?.from?.pathname;
+  const redirectTarget = queryNext || stateFrom || '';
+  const isRecordingRedirect = redirectTarget.startsWith('/recordings/');
+
+  const [mode, setMode] = useState<'staff' | 'patient'>(
+    isRecordingRedirect || redirectTarget.startsWith('/portal') ? 'patient' : 'staff'
+  );
   const [patientView, setPatientView] = useState<'login' | 'register' | 'forgot'>('login');
 
   const [email, setEmail] = useState('');
@@ -44,7 +52,7 @@ export const LoginPage: React.FC = () => {
         });
         setSuccessMessage('Account activated successfully! Logging you in...');
         await login(email, password);
-        navigate('/portal', { replace: true });
+        navigate(redirectTarget || '/portal', { replace: true });
       } catch (err: any) {
         setErrorMessage(err.message || 'Registration failed. Verify phone number matches your discharge record.');
       } finally {
@@ -80,11 +88,10 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
     try {
       await login(email, password);
-      const from = (location.state as any)?.from?.pathname;
       if (mode === 'patient') {
-        navigate('/portal', { replace: true });
+        navigate(redirectTarget && redirectTarget.startsWith('/recordings/') ? redirectTarget : '/portal', { replace: true });
       } else {
-        navigate(from || '/', { replace: true });
+        navigate(redirectTarget || '/', { replace: true });
       }
     } catch (err: any) {
       setErrorMessage(err.message || 'Authentication failed. Please verify credentials.');
@@ -142,7 +149,16 @@ export const LoginPage: React.FC = () => {
             </p>
           </div>
 
-          {/* Session Expiry or Error Alert */}
+          {/* Session Expiry or Recording Verification Notice */}
+          {isRecordingRedirect && (
+            <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-start gap-2">
+              <UserCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span>
+                Verify or sign in with your patient account to open your private call recording. First time? Click <strong>Activate Your Patient Account</strong> below using your registered phone number.
+              </span>
+            </div>
+          )}
+
           {redirectReason && (
             <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -179,7 +195,7 @@ export const LoginPage: React.FC = () => {
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+919820011223"
+                    placeholder="Enter phone number with country code"
                     required
                     disabled={isLoading}
                     className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
@@ -202,7 +218,7 @@ export const LoginPage: React.FC = () => {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder={mode === 'staff' ? 'clinician@apexcare.org' : 'patient@example.com'}
+                  placeholder={mode === 'staff' ? 'Enter hospital email address' : 'Enter registered email address'}
                   required
                   disabled={isLoading}
                   className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
@@ -294,7 +310,7 @@ export const LoginPage: React.FC = () => {
 
         {/* Footer */}
         <p className="text-center text-xs text-slate-500 mt-6">
-          Apex Heart & Recovery Institute · ₹0 Verified Clinical Recovery System
+          Apex Heart & Recovery Institute · Clinical Recovery System
         </p>
 
       </div>

@@ -21,13 +21,19 @@ class CaregiverBase(BaseModel):
     name: str
     relationship: str
     phone: str
+    whatsapp_number: Optional[str] = None
     email: Optional[str] = None
     is_authorized: bool = True
-    consented_channels: List[str] = ["SMS", "WHATSAPP", "VOICE"]
+    consented_channels: List[str] = ["VOICE_CALL", "SMS"]
     consented_categories: List[str] = ["medication", "vitals", "alerts", "appointments"]
 
 class CaregiverCreate(CaregiverBase):
     pass
+
+class CaregiverUpdateRequest(BaseModel):
+    whatsapp_number: Optional[str] = None
+    phone: Optional[str] = None
+    whatsapp_opt_in: Optional[bool] = None
 
 class CaregiverResponse(CaregiverBase):
     id: str
@@ -103,6 +109,7 @@ class PatientRegisterRequest(BaseModel):
     dob: date
     gender: str
     phone: str
+    whatsapp_number: Optional[str] = None
     email: Optional[str] = None
     address: Optional[str] = None
     emergency_contact_phone: Optional[str] = None
@@ -144,6 +151,7 @@ class PatientUpdateRequest(BaseModel):
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     phone: Optional[str] = None
+    whatsapp_number: Optional[str] = None
     email: Optional[str] = None
     address: Optional[str] = None
     preferred_language: Optional[str] = None
@@ -164,6 +172,7 @@ class PatientResponse(BaseModel):
     dob: date
     gender: str
     phone: str
+    whatsapp_number: Optional[str] = None
     email: Optional[str] = None
     address: Optional[str] = None
     emergency_contact_phone: Optional[str] = None

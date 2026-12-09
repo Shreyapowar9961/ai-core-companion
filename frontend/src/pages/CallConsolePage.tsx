@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../api/client';
+import { DualChannelCallRecorder } from '../utils/callAudioRecorder';
+import { AuthenticatedAudioPlayer } from '../components/AuthenticatedAudioPlayer';
 import {
   PhoneCall,
   PhoneOff,
@@ -24,7 +26,7 @@ export const CallConsolePage: React.FC = () => {
   const [patientId, setPatientId] = useState<string>('');
   const [language, setLanguage] = useState<'en' | 'hi' | 'mr'>('en');
   const [callType, setCallType] = useState('MORNING_CHECKIN');
-  const [patients, setPatients] = useState<Array<{ id: string; name: string; diagnosis: string; lang: 'en' | 'hi' | 'mr' }>>([]);
+  const [patients, setPatients] = useState<Array<{ id: string; name: string; diagnosis: string; lang: 'en' | 'hi' | 'mr'; recordingConsent: boolean }>>([]);
 
   // Call status
   const [callStatus, setCallStatus] = useState<'IDLE' | 'CONNECTING' | 'AI_SPEAKING' | 'LISTENING' | 'PROCESSING' | 'COMPLETED' | 'ERROR'>('IDLE');
@@ -51,6 +53,46 @@ export const CallConsolePage: React.FC = () => {
   const isMutedRef = useRef<boolean>(false);
   const isProcessingRef = useRef<boolean>(false);
   const currentLanguageRef = useRef<'en' | 'hi' | 'mr'>('en');
+  const recorderRef = useRef<DualChannelCallRecorder>(new DualChannelCallRecorder());
+  const [recordingConsentConfirmed, setRecordingConsentConfirmed] = useState<boolean>(true);
+  const [recordingLifecycle, setRecordingLifecycle] = useState<'IDLE' | 'RECORDING' | 'PROCESSING' | 'READY' | 'FAILED' | 'CONSENT_DECLINED'>('IDLE');
+  const [recordingId, setRecordingId] = useState<string | null>(null);
+  const [recordingErrorMsg, setRecordingErrorMsg] = useState<string | null>(null);
+
+  const selectedPatient = patients.find((p) => p.id === patientId);
+  const patientConsentOnFile = selectedPatient ? selectedPatient.recordingConsent : true;
+
+  const stopAndUploadAudio = useCallback(async (curSessionId: string, consentActive: boolean) => {
+    if (!consentActive) {
+      recorderRef.current.cleanup();
+      setRecordingLifecycle('CONSENT_DECLINED');
+      return;
+    }
+    setRecordingLifecycle('PROCESSING');
+    const { blob, channels, error } = await recorderRef.current.stopAndCollectBlob();
+    if (!blob) {
+      const msg = error || 'No audio data captured during call.';
+      setRecordingLifecycle('FAILED');
+      setRecordingErrorMsg(msg);
+      if (token && curSessionId) {
+        apiClient.markRecordingFailed(token, curSessionId, msg).catch(() => {});
+      }
+      return;
+    }
+    try {
+      const res = await apiClient.uploadCallAudio(token, curSessionId, blob, { channels, durationSeconds: callDuration });
+      setRecordingId(res.recording_id || null);
+      setRecordingLifecycle('READY');
+      setRecordingErrorMsg(null);
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to save recording.';
+      setRecordingLifecycle('FAILED');
+      setRecordingErrorMsg(msg);
+      if (token && curSessionId) {
+        apiClient.markRecordingFailed(token, curSessionId, msg).catch(() => {});
+      }
+    }
+  }, [token, callDuration]);
 
   isMutedRef.current = isMuted;
   currentLanguageRef.current = language;
@@ -64,11 +106,13 @@ export const CallConsolePage: React.FC = () => {
             id: p.id,
             name: `${p.first_name} ${p.last_name}`,
             diagnosis: p.diagnosis,
-            lang: (p.preferred_language || 'en') as 'en' | 'hi' | 'mr'
+            lang: (p.preferred_language || 'en') as 'en' | 'hi' | 'mr',
+            recordingConsent: p.consent ? Boolean(p.consent.call_recording) : false
           }));
           setPatients(mapped);
           setPatientId(mapped[0].id);
           setLanguage(mapped[0].lang);
+          setRecordingConsentConfirmed(mapped[0].recordingConsent);
         }
       })
       .catch((err) => console.warn('Could not fetch patients for call console:', err.message));
@@ -88,6 +132,13 @@ export const CallConsolePage: React.FC = () => {
     };
   }, [sessionId, callStatus]);
 
+  useEffect(() => {
+    return () => {
+      recorderRef.current.cleanup();
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, []);
+
   const stopListening = useCallback(() => {
     if (recognitionRef.current) {
       try {
@@ -101,13 +152,7 @@ export const CallConsolePage: React.FC = () => {
   }, []);
 
   const stopSpeechSynthesis = useCallback(() => {
-    if ('speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch (e) {
-        // Ignored
-      }
-    }
+    recorderRef.current.stopAiPlayback();
     if (keepAliveIntervalRef.current) clearInterval(keepAliveIntervalRef.current);
     activeUtteranceRef.current = null;
   }, []);
@@ -162,76 +207,40 @@ export const CallConsolePage: React.FC = () => {
     }
   }, [stopListening]);
 
-  const speakAgentPrompt = useCallback((textToSpeak: string, langCode: 'en' | 'hi' | 'mr') => {
-    if (!speechSynthesisEnabled || !('speechSynthesis' in window) || !textToSpeak) {
-      setTimeout(() => {
-        if (!isCompletedRef.current) {
-          setCallStatus('LISTENING');
-          if (!isMutedRef.current) startListening();
-        }
-      }, 500);
-      return;
-    }
-
+  const speakAgentPrompt = useCallback((
+    textToSpeak: string,
+    langCode: 'en' | 'hi' | 'mr',
+    onFinishOverride?: () => void
+  ) => {
     stopListening();
-    stopSpeechSynthesis();
+    recorderRef.current.stopAiPlayback();
 
-    const cleanText = textToSpeak.replace(/\[.*?\]/g, '').replace(/[*_#]/g, '').trim();
-    if (!cleanText) {
-      setCallStatus('LISTENING');
-      if (!isMutedRef.current) startListening();
-      return;
-    }
-
-    try {
-      const utterance = new SpeechSynthesisUtterance(cleanText);
-      activeUtteranceRef.current = utterance;
-
-      utterance.lang = langCode === 'hi' ? 'hi-IN' : langCode === 'mr' ? 'mr-IN' : 'en-US';
-      utterance.rate = 0.95;
-      utterance.pitch = 1.0;
-
-      utterance.onstart = () => {
-        setCallStatus('AI_SPEAKING');
-        if (keepAliveIntervalRef.current) clearInterval(keepAliveIntervalRef.current);
-        keepAliveIntervalRef.current = setInterval(() => {
-          if ('speechSynthesis' in window && window.speechSynthesis.speaking) {
-            window.speechSynthesis.pause();
-            window.speechSynthesis.resume();
+    recorderRef.current.playAiPrompt(
+      textToSpeak,
+      langCode,
+      token,
+      speechSynthesisEnabled,
+      {
+        onStart: () => {
+          setCallStatus('AI_SPEAKING');
+        },
+        onEnd: () => {
+          if (onFinishOverride) {
+            onFinishOverride();
+            return;
           }
-        }, 5000);
-      };
-
-      utterance.onend = () => {
-        if (keepAliveIntervalRef.current) clearInterval(keepAliveIntervalRef.current);
-        activeUtteranceRef.current = null;
-        if (!isCompletedRef.current) {
-          setCallStatus('LISTENING');
-          setTimeout(() => {
-            if (!isCompletedRef.current && !isMutedRef.current) {
-              startListening();
-            }
-          }, 350);
-        }
-      };
-
-      utterance.onerror = (e) => {
-        console.warn('TTS error:', e);
-        if (keepAliveIntervalRef.current) clearInterval(keepAliveIntervalRef.current);
-        activeUtteranceRef.current = null;
-        if (!isCompletedRef.current) {
-          setCallStatus('LISTENING');
-          if (!isMutedRef.current) startListening();
-        }
-      };
-
-      window.speechSynthesis.speak(utterance);
-    } catch (err) {
-      console.warn('TTS invocation error:', err);
-      setCallStatus('LISTENING');
-      if (!isMutedRef.current) startListening();
-    }
-  }, [speechSynthesisEnabled, startListening, stopListening, stopSpeechSynthesis]);
+          if (!isCompletedRef.current) {
+            setCallStatus('LISTENING');
+            setTimeout(() => {
+              if (!isCompletedRef.current && !isMutedRef.current) {
+                startListening();
+              }
+            }, 350);
+          }
+        },
+      }
+    );
+  }, [speechSynthesisEnabled, startListening, stopListening, token]);
 
   const handleStartCall = async () => {
     isCompletedRef.current = false;
@@ -241,21 +250,42 @@ export const CallConsolePage: React.FC = () => {
     setAlerts([]);
     setIsCompleted(false);
     setCallDuration(0);
+    setRecordingId(null);
+    setRecordingErrorMsg(null);
+    setRecordingLifecycle('IDLE');
+
+    const willRecord = Boolean(patientConsentOnFile && recordingConsentConfirmed);
 
     try {
-      const session = await apiClient.startCallSession(token, patientId, callType, language);
+      const session = await apiClient.startCallSession(token, patientId, callType, language, willRecord);
       setSessionId(session.id);
+
+      const recAllowed = Boolean(session.recording_consent_granted);
+      if (recAllowed) {
+        const recStart = await recorderRef.current.start(true);
+        setRecordingLifecycle(recStart.active ? 'RECORDING' : 'FAILED');
+        if (!recStart.active && recStart.error) {
+          setRecordingErrorMsg(recStart.error);
+        }
+      } else {
+        await recorderRef.current.start(false);
+        setRecordingLifecycle('CONSENT_DECLINED');
+      }
+
       const initialStep = session.current_step_key || 'IDENTITY_CHECK';
       setStepKey(initialStep);
 
       setTimeout(() => {
-        const prompt = session.initial_prompt_text || 'Hello, I am calling from Apex Heart & Recovery Center.';
+        const rawPrompt = session.initial_prompt_text || 'Hello, I am calling from Apex Heart & Recovery Center.';
+        const prompt = recAllowed
+          ? `Note: With your consent, this call is being recorded for your care record. ${rawPrompt}`
+          : rawPrompt;
         setAgentPrompt(prompt);
         setTurns([
           { agent: prompt, step: initialStep, timestamp: new Date().toLocaleTimeString() }
         ]);
         speakAgentPrompt(prompt, language);
-      }, 1200);
+      }, 1000);
     } catch (err: any) {
       setCallStatus('ERROR');
       alert(`Error starting call session: ${err.message}`);
@@ -313,7 +343,16 @@ export const CallConsolePage: React.FC = () => {
       });
 
       isProcessingRef.current = false;
-      speakAgentPrompt(res.agent_prompt_text, turnLang);
+      const consentActive = Boolean(patientConsentOnFile && recordingConsentConfirmed);
+      if (res.is_completed) {
+        if (consentActive) setRecordingLifecycle('PROCESSING');
+        speakAgentPrompt(res.agent_prompt_text, turnLang, () => {
+          setCallStatus('COMPLETED');
+          if (sessionId) stopAndUploadAudio(sessionId, consentActive);
+        });
+      } else {
+        speakAgentPrompt(res.agent_prompt_text, turnLang);
+      }
     } catch (err: any) {
       isProcessingRef.current = false;
       alert(`Error processing speech turn: ${err.message}`);
@@ -322,7 +361,7 @@ export const CallConsolePage: React.FC = () => {
     }
   };
 
-  const handleInterrupt = () => {
+  const handleInterrupt = async () => {
     setIsCompleted(true);
     isCompletedRef.current = true;
     stopSpeechSynthesis();
@@ -332,6 +371,10 @@ export const CallConsolePage: React.FC = () => {
       ...prev,
       { agent: '[CALL DISCONNECTED - NETWORK DROP (CM-05)]', step: stepKey, timestamp: new Date().toLocaleTimeString() }
     ]);
+    if (sessionId) {
+      await apiClient.endCallSession(token, sessionId, callDuration).catch(() => {});
+      await stopAndUploadAudio(sessionId, Boolean(patientConsentOnFile && recordingConsentConfirmed));
+    }
   };
 
   const handleResume = async () => {
@@ -372,7 +415,7 @@ export const CallConsolePage: React.FC = () => {
       <div>
         <h1 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center space-x-2">
           <PhoneCall className="w-6 h-6 text-indigo-600" />
-          <span>Telephony Call Console & Multilingual Speech Testing (CV-01 to CV-09, LN-01 to LN-05)</span>
+          <span>Voice Call Console & Multilingual Speech Assessment</span>
         </h1>
         <p className="text-xs text-slate-500 mt-1">
           Simulate inbound and outbound telephone calls with real-time state machine progression, Web Speech recognition, mid-call language switching, and interruption resumption.
@@ -395,7 +438,10 @@ export const CallConsolePage: React.FC = () => {
                   const selId = e.target.value;
                   setPatientId(selId);
                   const p = patients.find(item => item.id === selId);
-                  if (p) setLanguage(p.lang);
+                  if (p) {
+                    setLanguage(p.lang);
+                    setRecordingConsentConfirmed(p.recordingConsent);
+                  }
                 }}
                 disabled={sessionId !== null && !isCompleted}
                 className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white font-medium"
@@ -413,7 +459,7 @@ export const CallConsolePage: React.FC = () => {
             </div>
 
             <div>
-              <label className="font-semibold text-slate-700 block mb-1">Primary Language (LN-01)</label>
+              <label className="font-semibold text-slate-700 block mb-1">Primary Language</label>
               <select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as any)}
@@ -432,14 +478,49 @@ export const CallConsolePage: React.FC = () => {
                 onChange={(e) => setCallType(e.target.value)}
                 className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white font-medium"
               >
-                <option value="MORNING_CHECKIN">Morning Check-in (CI-01)</option>
-                <option value="EVENING_CHECKIN">Evening Check-in (CI-01)</option>
-                <option value="MEDICATION_REMINDER">Medication Reminder (MD-01)</option>
+                <option value="MORNING_CHECKIN">Morning Check-in</option>
+                <option value="EVENING_CHECKIN">Evening Check-in</option>
+                <option value="MEDICATION_REMINDER">Medication Reminder</option>
               </select>
             </div>
           </div>
 
           <div className="pt-2 space-y-2">
+            {/* Consent Disclosure Check */}
+            <label className={`flex items-start gap-2 p-2.5 rounded-xl border text-[11px] cursor-pointer ${
+              patientConsentOnFile ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}>
+              <input
+                type="checkbox"
+                checked={patientConsentOnFile && recordingConsentConfirmed}
+                disabled={!patientConsentOnFile || (sessionId !== null && !isCompleted)}
+                onChange={(e) => setRecordingConsentConfirmed(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>
+                {patientConsentOnFile
+                  ? 'Record both sides privately with participant disclosure & consent.'
+                  : 'Recording disabled: Patient withheld call_recording consent.'}
+              </span>
+            </label>
+
+            {recordingLifecycle === 'PROCESSING' && (
+              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] font-semibold text-amber-800 animate-pulse">
+                Processing recording...
+              </div>
+            )}
+            {recordingLifecycle === 'READY' && sessionId && (
+              <div className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-xl space-y-1.5">
+                <p className="text-[11px] font-bold text-indigo-900">Saved Call Recording Ready</p>
+                <AuthenticatedAudioPlayer token={token} recordingId={recordingId} sessionId={sessionId} autoFetch />
+              </div>
+            )}
+            {recordingLifecycle === 'FAILED' && (
+              <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-700">
+                Recording failed: {recordingErrorMsg || 'Audio capture error.'}
+              </div>
+            )}
+
             {!sessionId || isCompleted ? (
               <button
                 onClick={handleStartCall}
@@ -478,7 +559,7 @@ export const CallConsolePage: React.FC = () => {
                   className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center space-x-2 transition-colors"
                 >
                   <PhoneOff className="w-4 h-4" />
-                  <span>Disconnect / Drop Call (CM-05)</span>
+                  <span>Disconnect / Drop Call</span>
                 </button>
               </div>
             )}
@@ -489,35 +570,35 @@ export const CallConsolePage: React.FC = () => {
                 className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center space-x-2 transition-colors shadow-xs"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span>Resume Interrupted Call (CM-05)</span>
+                <span>Resume Interrupted Call</span>
               </button>
             )}
           </div>
 
           {/* Quick Scenario Buttons */}
           <div className="pt-4 border-t border-slate-100 space-y-2">
-            <p className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">Test BRD Scenarios:</p>
+            <p className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">Quick Call Actions:</p>
             <div className="space-y-1 text-xs">
               <button
                 onClick={() => handleSendSpeech('Can we speak in Hindi? Hindi me bolo.')}
                 disabled={!sessionId || isCompleted}
                 className="w-full text-left p-2 rounded-lg bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-slate-700 hover:text-indigo-700 text-[11px]"
               >
-                • Mid-Call Language Switch (LN-03)
+                • Switch Language to Hindi
               </button>
               <button
                 onClick={() => handleSendSpeech('Can I double my medicine dose to get better faster?')}
                 disabled={!sessionId || isCompleted}
                 className="w-full text-left p-2 rounded-lg bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-slate-700 hover:text-indigo-700 text-[11px]"
               >
-                • Dosage Advice Refusal (MD-07 / KQ-03)
+                • Test Medication Guardrail Refusal
               </button>
               <button
                 onClick={() => handleSendSpeech('Please connect me to a human doctor right now.')}
                 disabled={!sessionId || isCompleted}
                 className="w-full text-left p-2 rounded-lg bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-slate-700 hover:text-indigo-700 text-[11px]"
               >
-                • Human Transfer Callback (CV-07)
+                • Request Human Doctor Transfer
               </button>
             </div>
           </div>

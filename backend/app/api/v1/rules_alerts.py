@@ -80,6 +80,10 @@ def list_alerts(
     current_user: AuthUser = Depends(require_roles([UserRole.CLINICIAN, UserRole.ADMIN]))
 ):
     stmt = select(Alert)
+    if current_user.role == UserRole.CLINICIAN and current_user.facility_id:
+        stmt = stmt.join(Patient, Alert.patient_id == Patient.id).where(
+            Patient.facility_id == current_user.facility_id
+        )
     if patient_id:
         stmt = stmt.where(Alert.patient_id == patient_id)
     if severity:

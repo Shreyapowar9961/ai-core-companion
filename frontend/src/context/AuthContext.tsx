@@ -21,15 +21,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Validate active session on initial load
   useEffect(() => {
+    let active = true;
     const initializeAuth = async () => {
       const storedToken = localStorage.getItem(TOKEN_STORAGE_KEY);
       if (!storedToken) {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
         return;
       }
 
       try {
         const userProfile = await apiClient.getMe(storedToken);
+        if (!active) return;
         setCurrentUser({
           id: userProfile.id,
           email: userProfile.email,
@@ -40,16 +42,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
         setToken(storedToken);
       } catch (err) {
+        if (!active) return;
         console.warn('Session expired or invalid, clearing local credentials.');
         localStorage.removeItem(TOKEN_STORAGE_KEY);
         setCurrentUser(null);
         setToken(null);
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
     initializeAuth();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const login = async (email: string, password: string) => {

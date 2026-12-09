@@ -233,7 +233,7 @@ export const OnboardingPage: React.FC = () => {
       <div>
         <h1 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center space-x-2">
           <UserPlus className="w-6 h-6 text-indigo-600" />
-          <span>Patient Discharge Onboarding (ON-01 to ON-07)</span>
+          <span>Patient Discharge Onboarding</span>
         </h1>
         <p className="text-xs text-slate-500 mt-1">
           Configure patient demographics, care plans, caregiver contacts, and mandatory consent before programme activation.
@@ -252,7 +252,7 @@ export const OnboardingPage: React.FC = () => {
           }`}
         >
           <UserPlus className="w-4 h-4" />
-          <span>Manual Discharge Wizard (ON-01 to ON-06)</span>
+          <span>Manual Discharge Wizard</span>
         </button>
         <button
           type="button"
@@ -264,7 +264,7 @@ export const OnboardingPage: React.FC = () => {
           }`}
         >
           <FileCode className="w-4 h-4" />
-          <span>Import Hospital Record: HL7 FHIR R4 (ON-07)</span>
+          <span>Import Hospital Record: HL7 FHIR R4</span>
         </button>
       </div>
 
@@ -275,7 +275,7 @@ export const OnboardingPage: React.FC = () => {
             {[
               { num: 1, title: 'Demographics & Preferences' },
               { num: 2, title: 'Care Plan & Medications' },
-              { num: 3, title: 'Mandatory Consent (ON-06)' },
+              { num: 3, title: 'Mandatory Consent' },
               { num: 4, title: 'Activation Confirmation' }
             ].map((s) => (
               <div key={s.num} className="flex items-center space-x-2">
@@ -298,7 +298,7 @@ export const OnboardingPage: React.FC = () => {
         {step === 1 && (
           <div className="space-y-4">
             <h2 className="text-base font-bold text-slate-900 border-b border-slate-200 pb-2">
-              1. Demographics & Operating Windows (ON-01, ON-05)
+              1. Demographics & Operating Windows
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
@@ -350,19 +350,20 @@ export const OnboardingPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Phone Number (Mandatory) *</label>
+                <label className="font-semibold text-slate-700 block mb-1">Phone / WhatsApp Number (International) *</label>
                 <input
                   type="tel"
                   required
-                  placeholder="+9198XXXXXXXX"
+                  placeholder="Include + and country code"
                   value={formData.phone}
                   onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                   className="w-full border border-slate-300 rounded-xl px-3 py-2"
                 />
+                <p className="text-[10px] text-slate-400 mt-1">Include + and country code for WhatsApp notifications.</p>
               </div>
 
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Preferred Language (LN-01)</label>
+                <label className="font-semibold text-slate-700 block mb-1">Preferred Language</label>
                 <select
                   value={formData.preferred_language}
                   onChange={(e) => setFormData({ ...formData, preferred_language: e.target.value })}
@@ -387,7 +388,7 @@ export const OnboardingPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Treating Physician (MD-07)</label>
+                <label className="font-semibold text-slate-700 block mb-1">Treating Physician</label>
                 <input
                   type="text"
                   placeholder="e.g. Attending Cardiologist"
@@ -415,11 +416,11 @@ export const OnboardingPage: React.FC = () => {
         {step === 2 && (
           <div className="space-y-4">
             <h2 className="text-base font-bold text-slate-900 border-b border-slate-200 pb-2">
-              2. Discharge Care Plan Configuration (ON-02, ON-04)
+              2. Discharge Care Plan Configuration
             </h2>
 
             <div className="space-y-3">
-              <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Primary Medication Schedule (MD-01)</h3>
+              <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Primary Medication Schedule</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Medicine Name</label>
@@ -455,7 +456,7 @@ export const OnboardingPage: React.FC = () => {
             </div>
 
             <div className="space-y-3 pt-3 border-t border-slate-100">
-              <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Designated Caregiver Contact (ON-04)</h3>
+              <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Designated Caregiver Contact</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Caregiver Name</label>
@@ -481,7 +482,7 @@ export const OnboardingPage: React.FC = () => {
                   <label className="font-semibold text-slate-700 block mb-1">Caregiver Phone</label>
                   <input
                     type="tel"
-                    placeholder="+919833001122"
+                    placeholder="Include + and country code"
                     value={formData.caregiver_phone}
                     onChange={(e) => setFormData({ ...formData, caregiver_phone: e.target.value })}
                     className="w-full border border-slate-300 rounded-xl px-3 py-2"
@@ -503,22 +504,22 @@ export const OnboardingPage: React.FC = () => {
                 onClick={() => setStep(3)}
                 className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-5 py-2.5 rounded-xl transition-colors"
               >
-                Next: Mandatory Consent (ON-06) →
+                Next: Mandatory Consent →
               </button>
             </div>
           </div>
         )}
 
-        {/* Step 3: Consent (ON-06) */}
+        {/* Step 3: Consent */}
         {step === 3 && (
           <div className="space-y-4">
             <div>
               <h2 className="text-base font-bold text-slate-900 border-b border-slate-200 pb-2 flex items-center space-x-2">
                 <ShieldCheck className="w-5 h-5 text-indigo-600" />
-                <span>3. Mandatory Informed Consent Capturing (ON-06)</span>
+                <span>3. Mandatory Informed Consent Capturing</span>
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                <strong>CRITICAL RULE ON-06:</strong> The programme activation is strictly blocked until explicit consent
+                <strong>Required Before Activation:</strong> Programme activation remains paused until explicit patient consent
                 is recorded. If consent is missing, the patient remains in DRAFT status and no calls can be placed.
               </p>
             </div>
@@ -722,7 +723,7 @@ export const OnboardingPage: React.FC = () => {
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <FileCode className="w-5 h-5 text-indigo-600" />
-                  <span>HL7 FHIR R4 Ingestion Pipeline (ON-07)</span>
+                  <span>HL7 FHIR R4 Ingestion Pipeline</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
                   Ingest hospital discharge summaries in HL7 FHIR R4 format. Parses Patient, Condition, MedicationRequest, and CarePlan resources with automated duplicate detection and PostgreSQL persistence.

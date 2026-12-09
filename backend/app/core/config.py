@@ -43,6 +43,7 @@ class Settings(BaseModel):
     # Environment & Host
     ENVIRONMENT: str = Field(default_factory=lambda: os.getenv("ENVIRONMENT", "development"))
     BACKEND_PORT: int = Field(default_factory=lambda: int(os.getenv("BACKEND_PORT", "8000")))
+    FRONTEND_APP_URL: Optional[str] = Field(default_factory=lambda: os.getenv("FRONTEND_APP_URL", None))
     CORS_ORIGINS: List[str] = [
         "http://localhost:3000",
         "http://localhost:5173",
@@ -180,5 +181,28 @@ class Settings(BaseModel):
     PROGRESS_WEIGHT_SYMPTOMS: float = 0.25
     PROGRESS_WEIGHT_HYDRATION: float = 0.15
     PROGRESS_WEIGHT_ACTIVITY: float = 0.20
+
+    # WhatsApp Delivery Settings (Vonage Sandbox & Meta Cloud API)
+    WHATSAPP_PROVIDER: str = os.getenv("WHATSAPP_PROVIDER", "meta")
+    WHATSAPP_PHONE_NUMBER_ID: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+    WHATSAPP_ACCESS_TOKEN: str = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
+    WHATSAPP_API_VERSION: str = os.getenv("WHATSAPP_API_VERSION", "v21.0")
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = os.getenv("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "")
+    WHATSAPP_APP_SECRET: str = os.getenv("WHATSAPP_APP_SECRET", "")
+    VONAGE_API_KEY: str = os.getenv("VONAGE_API_KEY", "")
+    VONAGE_API_SECRET: str = os.getenv("VONAGE_API_SECRET", "")
+    VONAGE_WHATSAPP_FROM: str = os.getenv("VONAGE_WHATSAPP_FROM", "")
+    VONAGE_MESSAGES_URL: str = os.getenv("VONAGE_MESSAGES_URL", "https://messages-sandbox.nexmo.com/v1/messages")
+    VONAGE_SANDBOX_DELAY_SECONDS: float = float(os.getenv("VONAGE_SANDBOX_DELAY_SECONDS", "1.1"))
+    WHATSAPP_PUBLIC_BASE_URL: str = os.getenv("WHATSAPP_PUBLIC_BASE_URL", "")
+    WHATSAPP_SIGNED_MEDIA_TTL_SECONDS: int = int(os.getenv("WHATSAPP_SIGNED_MEDIA_TTL_SECONDS", "300"))
+    CLINIC_TIMEZONE: str = os.getenv("CLINIC_TIMEZONE", "Asia/Kolkata")
+
+    # SMS Recording-Link Delivery Settings (Twilio or Vonage SMS)
+    SMS_PROVIDER: str = os.getenv("SMS_PROVIDER", "vonage") # "vonage" or "twilio"
+    SMS_ENABLED: bool = os.getenv("SMS_ENABLED", "false").lower() in ("true", "1")
+    SMS_FROM: str = os.getenv("SMS_FROM", "")
+    SMS_PUBLIC_BASE_URL: str = os.getenv("SMS_PUBLIC_BASE_URL", "")
+    SMS_PLAYBACK_TTL_SECONDS: int = int(os.getenv("SMS_PLAYBACK_TTL_SECONDS", "86400"))
 
 settings = Settings()

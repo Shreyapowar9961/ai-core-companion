@@ -7,8 +7,13 @@
 *.sqlite
 *.sqlite3
 *.sql
+*.dump
 backups/
 backend/app/uploads/
+*.webm
+*.mp3
+*.wav
+backend/run_tests_final.py
 __pycache__/
 *.py[cod]
 *$py.class

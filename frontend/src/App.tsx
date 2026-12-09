@@ -16,6 +16,8 @@ import { RulesConfigPage } from './pages/RulesConfigPage';
 import { KnowledgeBasePage } from './pages/KnowledgeBasePage';
 import { AuditTrailPage } from './pages/AuditTrailPage';
 import { PatientPortalPage } from './pages/PatientPortalPage';
+import { PatientRecordingPage } from './pages/PatientRecordingPage';
+import { SmsRecordingPage } from './pages/SmsRecordingPage';
 import { HeartPulse } from 'lucide-react';
 
 // Protected Route Guard
@@ -30,6 +32,7 @@ const ProtectedLayout: React.FC<{
 }) => {
   const { currentUser, isLoading } = useAuth();
   const location = useLocation();
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   if (isLoading) {
     return (
@@ -45,11 +48,15 @@ const ProtectedLayout: React.FC<{
   }
 
   if (!currentUser) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    const nextUrl = encodeURIComponent(location.pathname + location.search);
+    return <Navigate to={`/login?next=${nextUrl}`} state={{ from: location }} replace />;
   }
 
-  // Phase 2: Separate Patient Portal layout and route guard
+  // Phase 2: Separate Patient Portal layout and route guard (allow /recordings/:id direct playback)
   if (currentUser.role === 'PATIENT') {
+    if (location.pathname.startsWith('/recordings/')) {
+      return <>{children}</>;
+    }
     return <PatientPortalPage />;
   }
 
@@ -59,14 +66,15 @@ const ProtectedLayout: React.FC<{
       <Navbar
         onOpenCallSimulator={onOpenCallSimulator}
         onOpenIntegrationModal={onOpenIntegrationModal}
+        onToggleMobileMenu={() => setMobileSidebarOpen((prev) => !prev)}
       />
 
-      <div className="flex-1 flex overflow-hidden">
-        {/* Left Sidebar */}
-        <Sidebar />
+      <div className="flex-1 flex overflow-x-hidden">
+        {/* Left Sidebar (Desktop persistent + Mobile Drawer) */}
+        <Sidebar mobileOpen={mobileSidebarOpen} onCloseMobile={() => setMobileSidebarOpen(false)} />
 
         {/* Main Workspace Viewport */}
-        <main className="flex-1 overflow-y-auto p-6 md:p-8 custom-scrollbar">
+        <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 md:p-8 custom-scrollbar">
           <div className="max-w-7xl mx-auto">
             {children}
           </div>
@@ -76,15 +84,22 @@ const ProtectedLayout: React.FC<{
   );
 };
 
-// Login Route Guard: If already logged in, redirect to home or portal
+// Login Route Guard: If already logged in, redirect to requested target or home/portal
 const LoginRoute: React.FC = () => {
   const { currentUser, isLoading } = useAuth();
+  const location = useLocation();
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   if (isLoading) {
     return null;
   }
 
   if (currentUser) {
+    const searchParams = new URLSearchParams(location.search);
+    const nextTarget = searchParams.get('next') || (location.state as any)?.from?.pathname;
+    if (nextTarget && nextTarget.startsWith('/recordings/')) {
+      return <Navigate to={nextTarget} replace />;
+    }
     if (currentUser.role === 'PATIENT') {
       return <Navigate to="/portal" replace />;
     }
@@ -102,8 +117,9 @@ export const App: React.FC = () => {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          {/* Public Login Route */}
+          {/* Public Login & Verified SMS Recording Access Routes */}
           <Route path="/login" element={<LoginRoute />} />
+          <Route path="/sms-recording/:recordingId" element={<SmsRecordingPage />} />
 
           {/* Protected Clinical Workstation Routes */}
           <Route
@@ -124,6 +140,7 @@ export const App: React.FC = () => {
                   <Route path="/knowledge" element={<KnowledgeBasePage />} />
                   <Route path="/audit" element={<AuditTrailPage />} />
                   <Route path="/portal" element={<PatientPortalPage />} />
+                  <Route path="/recordings/:recordingId" element={<PatientRecordingPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
               </ProtectedLayout>

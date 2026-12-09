@@ -1,39 +1,65 @@
 import {
-  Patient, Alert, PriorityPatientItem, DashboardMetrics, DailyProgressScore,
+  Patient, Caregiver, Alert, PriorityPatientItem, DashboardMetrics, DailyProgressScore,
   SymptomCheckin, VitalReading, CallSession, CallTurn, KnowledgeArticle,
   DeclinedQueryLog, EscalationRule, PatientJourney,
-  PrescriptionUpload, MonitoringPlan, CheckinTask, CommunicationLog, PatientFeedback, PatientDashboardSummary
+  PrescriptionUpload, MonitoringPlan, CheckinTask, CommunicationLog, PatientFeedback, PatientDashboardSummary,
+  CompletedCallItem, WhatsAppAutomatedSendResponse, PatientRecordingDetails,
+  SmsLinkSendResponse, SmsRecordingAccessMetadata, SmsVerifyAccessResponse
 } from '../types';
 
 const API_BASE = '/api/v1';
+
+// Coalesce identical concurrent GET requests (e.g., StrictMode double-mount or overlapping widgets)
+const inFlightGetRequests = new Map<string, Promise<any>>();
 
 async function fetchWithAuth<T>(
   url: string,
   token?: string | null,
   options: RequestInit = {}
 ): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  const dedupKey = method === 'GET' ? `${url}::${token || ''}` : null;
+
+  if (dedupKey && inFlightGetRequests.has(dedupKey)) {
+    return inFlightGetRequests.get(dedupKey) as Promise<T>;
+  }
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
     ...(options.headers as Record<string, string> || {}),
   };
 
-  try {
-    const res = await fetch(`${API_BASE}${url}`, {
-      ...options,
-      headers,
-    });
+  const requestPromise = (async (): Promise<T> => {
+    try {
+      const res = await fetch(`${API_BASE}${url}`, {
+        ...options,
+        headers,
+      });
 
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.detail || `HTTP Error ${res.status}`);
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        const err: any = new Error(errData.detail || `HTTP Error ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+
+      return await res.json();
+    } catch (err: any) {
+      console.warn(`API call ${url} fallback/note:`, err.message);
+      throw err;
+    } finally {
+      if (dedupKey) {
+        inFlightGetRequests.delete(dedupKey);
+      }
     }
+  })();
 
-    return await res.json();
-  } catch (err: any) {
-    console.warn(`API call ${url} fallback/note:`, err.message);
-    throw err;
+  if (dedupKey) {
+    inFlightGetRequests.set(dedupKey, requestPromise);
   }
+
+  return requestPromise;
 }
 
 export const apiClient = {
@@ -110,6 +136,23 @@ export const apiClient = {
       body: JSON.stringify({ scope, reason }),
     }),
 
+  updatePatientProfile: (token: string | null | undefined, patientId: string, data: Partial<Patient>) =>
+    fetchWithAuth<Patient>(`/patients/${patientId}`, token, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
+  updateCaregiver: (
+    token: string | null | undefined,
+    patientId: string,
+    caregiverId: string,
+    data: { whatsapp_number?: string; phone?: string; whatsapp_opt_in?: boolean }
+  ) =>
+    fetchWithAuth<Caregiver>(`/patients/${patientId}/caregivers/${caregiverId}`, token, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
   // Clinical & Vitals
   getPatientVitals: (token: string | null | undefined, patientId: string) =>
     fetchWithAuth<VitalReading[]>(`/vitals/patient/${patientId}/readings`, token),
@@ -154,7 +197,13 @@ export const apiClient = {
     }),
 
   // Conversation & Call Simulator
-  startCallSession: (token: string | null | undefined, patientId: string, callType: string = 'MORNING_CHECKIN', language?: string) =>
+  startCallSession: (
+    token: string | null | undefined,
+    patientId: string,
+    callType: string = 'MORNING_CHECKIN',
+    language?: string,
+    recordingConsentConfirmed: boolean = true
+  ) =>
     fetchWithAuth<any>(`/conversation/start`, token, {
       method: 'POST',
       body: JSON.stringify({
@@ -162,17 +211,31 @@ export const apiClient = {
         call_type: callType,
         direction: 'OUTBOUND',
         language: language,
-        initial_language: language
+        initial_language: language,
+        recording_consent_confirmed: recordingConsentConfirmed
       }),
     }),
 
-  processCallTurn: (token: string | null | undefined, sessionId: string, userSpeech: string) =>
+  endCallSession: (token: string | null | undefined, sessionId: string, durationSeconds?: number) =>
+    fetchWithAuth<any>(
+      `/conversation/sessions/${sessionId}/end${durationSeconds !== undefined ? `?duration_seconds=${durationSeconds}` : ''}`,
+      token,
+      { method: 'POST' }
+    ),
+
+  processCallTurn: (
+    token: string | null | undefined,
+    sessionId: string,
+    userSpeech: string,
+    inputMethod: 'voice' | 'typed' = 'voice'
+  ) =>
     fetchWithAuth<any>(`/conversation/turn`, token, {
       method: 'POST',
       body: JSON.stringify({
         session_id: sessionId,
         user_speech_text: userSpeech,
-        user_speech: userSpeech
+        user_speech: userSpeech,
+        input_method: inputMethod,
       }),
     }),
 
@@ -191,10 +254,209 @@ export const apiClient = {
   getPatientCalls: (token: string | null | undefined, patientId: string) =>
     fetchWithAuth<CallSession[]>(`/conversation/patient/${patientId}/calls`, token),
 
+  getCompletedCalls: (token: string | null | undefined, facilityId?: string, provider?: 'vonage' | 'meta') => {
+    const params = new URLSearchParams();
+    if (facilityId) params.set('facility_id', facilityId);
+    if (provider) params.set('provider', provider);
+    const qs = params.toString();
+    return fetchWithAuth<CompletedCallItem[]>(
+      `/conversation/calls/completed${qs ? `?${qs}` : ''}`,
+      token
+    );
+  },
+
+  sendRecordingViaWhatsApp: (token: string | null | undefined, sessionId: string, provider?: 'vonage' | 'meta') =>
+    fetchWithAuth<WhatsAppAutomatedSendResponse>(`/conversation/sessions/${sessionId}/send-whatsapp`, token, {
+      method: 'POST',
+      ...(provider ? { body: JSON.stringify({ provider }) } : {}),
+    }),
+
+  sendRecordingLinkViaSms: (token: string | null | undefined, sessionId: string) =>
+    fetchWithAuth<SmsLinkSendResponse>(`/conversation/sessions/${sessionId}/send-sms`, token, {
+      method: 'POST',
+    }),
+
+  getSmsRecordingAccessMetadata: async (recordingId: string, linkToken: string): Promise<SmsRecordingAccessMetadata> => {
+    const res = await fetch(
+      `${API_BASE}/conversation/sms-access/${recordingId}?token=${encodeURIComponent(linkToken)}`
+    );
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const err: any = new Error(errData.detail || 'Invalid or expired SMS recording link.');
+      err.status = res.status;
+      throw err;
+    }
+    return res.json();
+  },
+
+  verifySmsRecordingAccess: async (
+    recordingId: string,
+    linkToken: string,
+    phoneLast4: string,
+    dateOfBirth: string
+  ): Promise<SmsVerifyAccessResponse> => {
+    const res = await fetch(`${API_BASE}/conversation/sms-access/${recordingId}/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: linkToken, phone_last4: phoneLast4, date_of_birth: dateOfBirth }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const err: any = new Error(errData.detail || 'Verification details did not match.');
+      err.status = res.status;
+      throw err;
+    }
+    return res.json();
+  },
+
+  fetchSmsVerifiedAudioBlobUrl: async (recordingId: string, accessToken: string): Promise<string> => {
+    const res = await fetch(
+      `${API_BASE}/conversation/sms-access/${recordingId}/audio?access_token=${encodeURIComponent(accessToken)}`
+    );
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || 'Unable to load verified call audio.');
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+
+  getRecordingDetails: (token: string | null | undefined, recordingId: string) =>
+    fetchWithAuth<PatientRecordingDetails>(`/conversation/recordings/${recordingId}`, token),
+
+  fetchRecordingBlobUrl: async (token: string | null | undefined, recordingId: string): Promise<string> => {
+    const res = await fetch(`${API_BASE}/conversation/recordings/${recordingId}/audio`, {
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const err: any = new Error(errData.detail || 'Unable to load private audio recording.');
+      err.status = res.status;
+      throw err;
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+
+  fetchSessionAudioBlobUrl: async (token: string | null | undefined, sessionId: string): Promise<string> => {
+    const res = await fetch(`${API_BASE}/conversation/sessions/${sessionId}/audio/stream`, {
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const err: any = new Error(errData.detail || 'Unable to load call audio recording.');
+      err.status = res.status;
+      throw err;
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+
+  getSpeechCapabilities: (token: string | null | undefined) =>
+    fetchWithAuth<Record<string, {
+      language: string;
+      label: string;
+      tts_recordable: boolean;
+      native_voice_available: boolean;
+      provider: string;
+      voice_name: string;
+      limitation?: string | null;
+    }>>(`/conversation/speech-capabilities`, token),
+
+  transcribeSpeechAudio: async (
+    token: string | null | undefined,
+    audioBlob: Blob,
+    language: 'en' | 'hi' | 'mr'
+  ): Promise<{ transcript: string; language: string; locale: string; provider: string }> => {
+    const fd = new FormData();
+    fd.append('audio_file', audioBlob, `turn_${language}.wav`);
+    fd.append('language', language);
+    const res = await fetch(`${API_BASE}/conversation/stt`, {
+      method: 'POST',
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+      body: fd,
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const err: any = new Error(errData.detail || `Speech recognition failed (HTTP ${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    return await res.json();
+  },
+
+  fetchTtsAudioBuffer: async (token: string | null | undefined, text: string, language: string): Promise<ArrayBuffer> => {
+    const res = await fetch(`${API_BASE}/conversation/tts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ text, language }),
+    });
+    if (!res.ok) {
+      throw new Error('TTS synthesis unavailable');
+    }
+    return await res.arrayBuffer();
+  },
+
+  fetchTtsAudioWithMeta: async (
+    token: string | null | undefined,
+    text: string,
+    language: string
+  ): Promise<{ buffer: ArrayBuffer; provider: string; voiceName: string; nativeLanguage: boolean }> => {
+    const res = await fetch(`${API_BASE}/conversation/tts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ text, language }),
+    });
+    if (!res.ok) {
+      throw new Error(`TTS synthesis unavailable (HTTP ${res.status})`);
+    }
+    const provider = res.headers.get('x-tts-provider') || '';
+    const voiceName = res.headers.get('x-tts-voice') || '';
+    const nativeLanguage = (res.headers.get('x-tts-native-language') || '').toLowerCase() === 'true';
+    return {
+      buffer: await res.arrayBuffer(),
+      provider,
+      voiceName,
+      nativeLanguage,
+    };
+  },
+
   // CV-08: Call Audio Recording Upload & Stream
-  uploadCallAudio: async (token: string | null | undefined, sessionId: string, audioBlob: Blob) => {
+  uploadCallAudio: async (
+    token: string | null | undefined,
+    sessionId: string,
+    audioBlob: Blob,
+    options?: {
+      channels?: number;
+      durationSeconds?: number;
+      capturesBothSides?: boolean;
+      hasMicAudio?: boolean;
+      hasAiAudio?: boolean;
+    }
+  ) => {
     const formData = new FormData();
     formData.append('audio_file', audioBlob, `call_${sessionId}.webm`);
+    if (options?.channels !== undefined) {
+      formData.append('channels', String(options.channels));
+    }
+    if (options?.durationSeconds !== undefined) {
+      formData.append('duration_seconds', String(options.durationSeconds));
+    }
+    if (options?.capturesBothSides !== undefined) {
+      formData.append('captures_both_sides', String(options.capturesBothSides));
+    }
+    if (options?.hasMicAudio !== undefined) {
+      formData.append('has_mic_audio', String(options.hasMicAudio));
+    }
+    if (options?.hasAiAudio !== undefined) {
+      formData.append('has_ai_audio', String(options.hasAiAudio));
+    }
     const headers: Record<string, string> = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -209,6 +471,12 @@ export const apiClient = {
     }
     return await res.json();
   },
+
+  markRecordingFailed: (token: string | null | undefined, sessionId: string, errorMessage: string) =>
+    fetchWithAuth<any>(`/conversation/sessions/${sessionId}/recording-failed`, token, {
+      method: 'POST',
+      body: JSON.stringify({ error_message: errorMessage }),
+    }),
 
   getCallAudioStreamUrl: (sessionId: string) => {
     return `${API_BASE}/conversation/sessions/${sessionId}/audio/stream`;

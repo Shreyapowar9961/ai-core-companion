@@ -28,6 +28,7 @@ export interface Caregiver {
   name: string;
   relationship: string;
   phone: string;
+  whatsapp_number?: string;
   email?: string;
   is_authorized: boolean;
   consented_channels: string[];
@@ -83,6 +84,7 @@ export interface Patient {
   dob: string;
   gender: string;
   phone: string;
+  whatsapp_number?: string;
   email?: string;
   address?: string;
   emergency_contact_phone?: string;
@@ -163,9 +165,179 @@ export interface LifestyleLog {
   recorded_at: string;
 }
 
+export interface CallRecordingInfo {
+  id: string;
+  call_session_id: string;
+  patient_id: string;
+  clinician_id?: string;
+  provider: string;
+  status: 'PENDING' | 'RECORDING' | 'PROCESSING' | 'READY' | 'FAILED' | 'CONSENT_DECLINED';
+  consent_granted: boolean;
+  consent_captured_at?: string;
+  mime_type: string;
+  file_size_bytes?: number;
+  duration_seconds?: number;
+  channels: number;
+  captures_both_sides: boolean;
+  error_message?: string;
+  ready_at?: string;
+  created_at: string;
+}
+
+export interface WhatsAppRecipientInfo {
+  masked_number?: string | null;
+  number_valid: boolean;
+  can_share: boolean;
+  validation_error?: string | null;
+}
+
+export type WhatsAppProvider = 'vonage' | 'meta';
+
+export interface WhatsAppRecipientDeliveryStatus {
+  role: 'PATIENT' | 'CARETAKER' | string;
+  recipient_id?: string | null;
+  name: string;
+  relationship: string;
+  masked_number?: string | null;
+  eligible: boolean;
+  issue_reason?: string | null;
+  overall_status: string;
+  audio_status: 'PENDING' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'SKIPPED' | string;
+  audio_message_id?: string | null;
+  audio_error?: string | null;
+  text_status: 'PENDING' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'SKIPPED' | string;
+  text_message_id?: string | null;
+  text_error?: string | null;
+}
+
+export interface CompletedCallItem {
+  session_id: string;
+  recording_id?: string | null;
+  patient_id: string;
+  patient_name: string;
+  clinician_id?: string | null;
+  clinician_name?: string | null;
+  call_date_time: string;
+  duration_seconds: number;
+  direction: string;
+  call_type: string;
+  language_used: 'en' | 'hi' | 'mr';
+  status: string;
+  disposition?: string | null;
+  recording_status: 'NONE' | 'PENDING' | 'RECORDING' | 'PROCESSING' | 'READY' | 'FAILED' | 'CONSENT_DECLINED';
+  recording_ready: boolean;
+  recording_error?: string | null;
+  channels: number;
+  captures_both_sides: boolean;
+  whatsapp_provider?: WhatsAppProvider | string;
+  whatsapp_configured: boolean;
+  whatsapp_setup_message?: string | null;
+  can_send_whatsapp: boolean;
+  has_pending_or_failed: boolean;
+  all_delivered: boolean;
+  whatsapp_recipients: WhatsAppRecipientDeliveryStatus[];
+  whatsapp_recipient: WhatsAppRecipientInfo;
+  sms_provider?: 'vonage' | 'twilio' | string;
+  sms_configured?: boolean;
+  sms_setup_message?: string | null;
+  can_send_sms?: boolean;
+  has_pending_or_failed_sms?: boolean;
+  all_sms_delivered?: boolean;
+  sms_recipients?: SmsRecipientDeliveryStatus[];
+  transcript_turns?: CallTranscriptTurnItem[];
+}
+
+export interface SmsRecipientDeliveryStatus {
+  role: string;
+  recipient_id?: string | null;
+  name: string;
+  relationship: string;
+  masked_number?: string | null;
+  eligible: boolean;
+  issue_reason?: string | null;
+  status: string;
+  message_id?: string | null;
+  error?: string | null;
+}
+
+export interface SmsLinkSendResponse {
+  session_id: string;
+  recording_id: string;
+  provider: string;
+  already_sent: boolean;
+  overall_status: string;
+  recipients: SmsRecipientDeliveryStatus[];
+}
+
+export interface SmsRecordingAccessMetadata {
+  recording_id: string;
+  is_ready: boolean;
+  status: string;
+  recipient_role: string;
+  masked_number_hint?: string | null;
+  facility_name: string;
+  expires_at: string;
+}
+
+export interface SmsVerifyAccessResponse {
+  verified: boolean;
+  access_token: string;
+  recording_id: string;
+  recipient_role: string;
+  recipient_label: string;
+  facility_name: string;
+  clinician_name: string;
+  call_date_time: string;
+  duration_seconds: number;
+  captures_both_sides: boolean;
+  is_ready: boolean;
+  error_message?: string | null;
+}
+
+export interface CallTranscriptTurnItem {
+  turn_index: number;
+  step_key: string;
+  agent_prompt: string;
+  patient_reply?: string | null;
+  input_method: 'voice' | 'typed' | string;
+  detected_language?: string | null;
+  offset_seconds: number;
+  created_at: string;
+}
+
+export interface WhatsAppAutomatedSendResponse {
+  session_id: string;
+  recording_id: string;
+  provider?: WhatsAppProvider | string;
+  already_sent: boolean;
+  overall_status: string;
+  summary_text: string;
+  recipients: WhatsAppRecipientDeliveryStatus[];
+}
+
+export interface PatientRecordingDetails {
+  recording_id: string;
+  call_session_id: string;
+  status: string;
+  is_ready: boolean;
+  call_date_time: string;
+  duration_seconds: number;
+  call_type: string;
+  language_used: string;
+  channels: number;
+  captures_both_sides: boolean;
+  mime_type: string;
+  error_message?: string | null;
+  clinician_name: string;
+  facility_name: string;
+  patient_first_name: string;
+  audio_endpoint: string;
+}
+
 export interface CallSession {
   id: string;
   patient_id: string;
+  clinician_id?: string;
   direction: 'INBOUND' | 'OUTBOUND';
   call_type: string;
   scheduled_time?: string;
@@ -180,6 +352,9 @@ export interface CallSession {
   transferred_to_human: boolean;
   transfer_reason?: string;
   audio_url?: string;
+  recording_status?: string;
+  recording_error?: string;
+  recording?: CallRecordingInfo | null;
   turns?: CallTurn[];
   created_at: string;
 }
@@ -190,6 +365,7 @@ export interface CallTurn {
   turn_index: number;
   agent_prompt: string;
   patient_audio_transcript?: string;
+  input_method?: 'voice' | 'typed' | string;
   detected_language: string;
   was_unanswered: boolean;
   created_at: string;

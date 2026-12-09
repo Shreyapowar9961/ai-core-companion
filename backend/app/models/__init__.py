@@ -8,7 +8,7 @@ from app.models.clinical import (
     SymptomCheckin,
     LifestyleLog
 )
-from app.models.conversation import CallSession, CallTurn
+from app.models.conversation import CallSession, CallTurn, CallRecording, WhatsAppRecordingDispatch
 from app.models.appointment import Appointment
 from app.models.knowledge import KnowledgeArticle, DeclinedQueryLog
 from app.models.rules_alert import EscalationRule, Alert, AlertActionLog
@@ -34,6 +34,8 @@ __all__ = [
     "LifestyleLog",
     "CallSession",
     "CallTurn",
+    "CallRecording",
+    "WhatsAppRecordingDispatch",
     "Appointment",
     "KnowledgeArticle",
     "DeclinedQueryLog",

@@ -77,21 +77,21 @@ export const ExternalIntegrationRequiredModal: React.FC<ExternalIntegrationRequi
             
             <div className="space-y-2 text-[11px] text-slate-700">
               <div className="p-2 bg-white rounded-lg border border-amber-100">
-                <span className="font-semibold text-slate-900 block">1. Outbound PSTN Voice (Twilio)</span>
-                Requires TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and verified Twilio Outbound Number configured in backend environment.
+                <span className="font-semibold text-slate-900 block">1. Outbound Telephony Voice Service</span>
+                Requires an approved hospital voice provider configuration and verified outbound caller number.
               </div>
               <div className="p-2 bg-white rounded-lg border border-amber-100">
-                <span className="font-semibold text-slate-900 block">2. WhatsApp Business API (Meta Cloud)</span>
-                Requires approved Meta WhatsApp Cloud API credentials, registered WABA Phone Number ID, and message template approvals.
+                <span className="font-semibold text-slate-900 block">2. WhatsApp Business Messaging</span>
+                Requires approved hospital WhatsApp Business configuration and message templates.
               </div>
               <div className="p-2 bg-white rounded-lg border border-amber-100">
                 <span className="font-semibold text-slate-900 block">3. Transactional SMS Gateway</span>
-                Requires DLTE-approved template registration and commercial SMS aggregator credentials.
+                Requires approved DLT template registration and commercial SMS gateway setup.
               </div>
             </div>
 
             <p className="text-[10px] text-amber-800 italic">
-              Safety Guard: Never paste secret keys into the frontend or client browsers. Configure secrets via backend server environment variables.
+              Contact your hospital system administrator to configure external communication providers.
             </p>
           </div>
         ) : null}
@@ -115,7 +115,7 @@ export const ExternalIntegrationRequiredModal: React.FC<ExternalIntegrationRequi
         </div>
 
         <p className="text-[10px] text-center text-slate-400 mt-4">
-          Strict ₹0 Architecture Policy • No payment methods or billing accounts required
+          Apex Heart & Recovery Institute • External Communications Governance
         </p>
       </div>
     </div>

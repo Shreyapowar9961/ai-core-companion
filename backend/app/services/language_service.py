@@ -18,34 +18,59 @@ class LanguageService:
             "mr": "नमस्कार {name} जी, मी {facility} कडून तुमचा AI केअर सोबती बोलत आहे. मी दररोज तुमच्या प्रकृतीची विचारपूस करण्यासाठी कॉल करेन. आपण मराठीत बोलणे पसंत कराल का?"
         },
         "IDENTITY_VERIFICATION": {
-            "en": "Before we begin, to protect your privacy, could you please confirm if I am speaking with {name}?",
-            "hi": "शुरू करने से पहले, आपकी गोपनीयता के लिए, क्या आप पुष्टि कर सकते हैं कि क्या मैं {name} जी से बात कर रहा हूँ?",
-            "mr": "सुरुवात करण्यापूर्वी, आपल्या सुरक्षेसाठी, कृपया पुष्टी कराल का की मी {name} यांच्याशी बोलत आहे?"
+            "en": "Hello! To protect your privacy, could you confirm if I am speaking with {name}?",
+            "hi": "नमस्ते। आपकी गोपनीयता के लिए, क्या आप बता सकते हैं कि मैं {name} जी से बात कर रही हूँ?",
+            "mr": "नमस्कार. मी {name} यांच्याशी बोलतेय का?"
+        },
+        "CAREGIVER_IDENTITY_ASK": {
+            "en": "Thank you for letting me know. Before I share any health details, could you please tell me your full name to verify caregiver authorization?",
+            "hi": "बताने के लिए धन्यवाद। किसी भी स्वास्थ्य जानकारी से पहले, पहचान की पुष्टि के लिए कृपया अपना पूरा नाम बताइए?",
+            "mr": "ठीक आहे. रुग्णाच्या माहितीच्या सुरक्षेसाठी, कृपया तुमचं पूर्ण नाव सांगाल का?"
+        },
+        "CAREGIVER_AUTHORIZED_WELCOME": {
+            "en": "Thank you, {caregiver_name}. Your authorization is verified. How is {patient_name} feeling overall today?",
+            "hi": "धन्यवाद {caregiver_name} जी, आपकी पहचान की पुष्टि हो गई है। आज {patient_name} कैसा महसूस कर रही हैं?",
+            "mr": "धन्यवाद {caregiver_name} जी, ओळख पटली आहे. आज {patient_name} यांना कसं वाटतंय?"
+        },
+        "CAREGIVER_CLARIFY_NAME": {
+            "en": "I could not match that name to an authorized caregiver on record yet. Could you repeat your full name clearly?",
+            "hi": "यह नाम रिकॉर्ड में दर्ज अधिकृत देखभालकर्ता से मेल नहीं खाया। कृपया अपना पूरा नाम स्पष्ट बताएँ?",
+            "mr": "तुमचं नाव नोंदवलेल्या अधिकृत काळजीवाहकाशी जुळलं नाही. कृपया पूर्ण नाव स्पष्ट सांगाल का?"
+        },
+        "REPEAT_QUESTION_PREFIX": {
+            "en": "Certainly, let me repeat that:",
+            "hi": "जी हाँ, मैं फिर से पूछती हूँ:",
+            "mr": "हो नक्कीच, मी पुन्हा विचारते:"
         },
         "UNAUTHORIZED_CALLER_REFUSAL": {
-            "en": "Thank you for answering. For patient confidentiality, I can only discuss clinical care details with {name} or an authorized caregiver. I will arrange a callback for {name}.",
-            "hi": "कॉल उठाने के लिए धन्यवाद। मरीज की गोपनीयता के लिए, मैं केवल {name} जी या अधिकृत देखभालकर्ता से ही स्वास्थ्य संबंधी बात कर सकता हूँ। मैं बाद में संपर्क करूँगा।",
-            "mr": "कॉल घेतल्याबद्दल धन्यवाद. रुग्णाच्या गोपनीयतेसाठी, मी केवळ {name} किंवा अधिकृत काळजीवाहकांशीच आरोग्याबद्दल बोलू शकतो. मी नंतर पुन्हा कॉल करेन."
+            "en": "Thank you for answering. For patient confidentiality, I can only discuss care details with the patient or an authorized caregiver. Goodbye.",
+            "hi": "कॉल उठाने के लिए धन्यवाद। मरीज की गोपनीयता के लिए, मैं केवल मरीज या अधिकृत देखभालकर्ता से ही बात कर सकती हूँ। नमस्ते।",
+            "mr": "कॉल घेतल्याबद्दल धन्यवाद. गोपनीयतेसाठी मी फक्त रुग्ण किंवा अधिकृत काळजीवाहकांशीच बोलू शकते. नमस्कार."
         },
         "WELLBEING_MORNING": {
             "en": "Good morning {name}. How are you feeling overall today? Take your time.",
-            "hi": "शुभ प्रभात {name} जी। आज आप कैसा महसूस कर रहे हैं? आराम से बताइए।",
-            "mr": "शुभ सकाळ {name} जी. आज तुम्हाला एकंदरीत कसे वाटत आहे? शांतपणे सांगा."
+            "hi": "नमस्ते {name} जी। आज आप कैसा महसूस कर रहे हैं? आराम से बताइए।",
+            "mr": "नमस्कार {name}. आज तुम्हाला कसं वाटतंय?"
         },
         "WELLBEING_EVENING": {
-            "en": "Good evening {name}. I am checking in to see how your day went and review your evening recovery.",
-            "hi": "शुभ संध्या {name} जी। आपकी दिनचर्या कैसी रही और शाम को आपकी सेहत कैसी है, यह जानने के लिए मैंने कॉल किया है।",
-            "mr": "शुभ संध्याकाळ {name} जी. तुमचा आजचा दिवस कसा गेला आणि संध्याकाळी प्रकृती कशी आहे हे जाणून घेण्यासाठी मी कॉल केला आहे."
+            "en": "Good evening {name}. How did your day go, and how are you feeling this evening?",
+            "hi": "शुभ संध्या {name} जी। आज शाम आपकी तबीयत कैसी लग रही है?",
+            "mr": "शुभ संध्याकाळ {name}. आज संध्याकाळी तुम्हाला कसं वाटतंय?"
         },
         "SYMPTOMS_PAIN": {
-            "en": "Are you experiencing any pain today? If yes, on a scale of 0 to 10, how would you rate it?",
-            "hi": "क्या आज आपको कोई दर्द महसूस हो रहा है? यदि हाँ, तो 0 से 10 के पैमाने पर आप इसे कितना बताएँगे?",
-            "mr": "आज तुम्हाला कुठेही वेदना किंवा दुखणे जाणवत आहे का? असल्यास, 0 ते 10 च्या प्रमाणात किती त्रास आहे?"
+            "en": "Are you experiencing any pain today? If yes, please rate it from 0 to 10.",
+            "hi": "क्या आज आपको कहीं दर्द महसूस हो रहा है? यदि हाँ, तो 0 से 10 में कितना दर्द है?",
+            "mr": "तुम्हाला कुठे दुखतंय का? असल्यास ० ते १० मध्ये किती?"
         },
         "SYMPTOMS_BREATHLESSNESS": {
-            "en": "Have you felt any shortness of breath or difficulty breathing today?",
-            "hi": "क्या आज आपको साँस लेने में कोई तकलीफ़ या बेचैनी महसूस हुई है?",
-            "mr": "आज तुम्हाला श्वास घेण्यास काही अडचण किंवा धाप लागल्यासारखे वाटले का?"
+            "en": "Thank you. Have you felt any shortness of breath or trouble breathing today?",
+            "hi": "ठीक है। क्या आज आपको साँस लेने में कोई तकलीफ़ या बेचैनी हुई है?",
+            "mr": "ठीक आहे. पुढचा प्रश्न विचारते. आज तुम्हाला श्वास घ्यायला काही त्रास किंवा धाप लागतेय का?"
+        },
+        "CLARIFY_YES_NO": {
+            "en": "Sorry, I did not quite catch a clear answer. Could you tell me in a short sentence or yes/no?",
+            "hi": "माफ़ कीजिए, मैं स्पष्ट समझ नहीं पाई। कृपया संक्षेप में हाँ या नहीं में बताइए?",
+            "mr": "माफ करा, मला नीट समजलं नाही. कृपया हो, नाही किंवा थोडक्यात सांगाल का?"
         },
         "SYMPTOMS_PREVIOUS_COMPARISON": {
             "en": "Yesterday you mentioned feeling {previous_symptom}. Is that feeling better, the same, or worse today?",
@@ -53,9 +78,9 @@ class LanguageService:
             "mr": "काल तुम्ही {previous_symptom} बद्दल सांगितले होते. आज त्यात सुधारणा झाली आहे, तसेच आहे, की जास्त त्रास होत आहे?"
         },
         "MEDICATION_REMINDER": {
-            "en": "It is time for your scheduled medication: {medicine_name}, dose {dosage}. Have you taken this dose?",
-            "hi": "यह आपकी दवा {medicine_name}, खुराक {dosage} का समय है। क्या आपने यह दवा ले ली है?",
-            "mr": "ही तुमची औषध {medicine_name}, मात्रा {dosage} घेण्याची वेळ आहे. तुम्ही हे औषध घेतले आहे का?"
+            "en": "It is time for your {medicine_name}, {dosage}. Have you taken this dose?",
+            "hi": "अब आपकी {medicine_name}, {dosage} दवा का समय है। क्या आपने यह ले ली है?",
+            "mr": "ठीक आहे. आता तुमच्या {medicine_name}, {dosage} गोळीची वेळ झाली आहे. तुम्ही घेतली का?"
         },
         "MEDICATION_REASON_INQUIRY": {
             "en": "Understood. Could you share the reason for missing this dose? For example, side effects or forgetting?",
@@ -68,19 +93,19 @@ class LanguageService:
             "mr": "मी औषधाची मात्रा बदलण्याचा किंवा बंद करण्याचा सल्ला देऊ शकत नाही. कृपया फक्त {doctor_name} यांनी दिलेली नेमकी मात्राच घ्या. मी तुमच्या डॉक्टरांच्या टीमला माहिती देत आहे."
         },
         "VITALS_BP_PROMPT": {
-            "en": "Could you please share your Blood Pressure reading today? For example, 120 over 80.",
-            "hi": "क्या आप आज का अपना ब्लड प्रेशर (बीपी) बता सकते हैं? जैसे कि 120 और 80.",
-            "mr": "कृपया तुम्ही आज मोजलेला रक्तदाब (बीपी) सांगू शकाल का? जसे की 120 आणि 80."
+            "en": "Could you share your blood pressure reading today, for example 120 over 80?",
+            "hi": "क्या आप आज का ब्लड प्रेशर बता सकते हैं, जैसे 120 और 80?",
+            "mr": "ठीक आहे. आज तुमचा बीपी किती आला, जसं १२० आणि ८०?"
         },
         "VITALS_SPO2_PROMPT": {
-            "en": "Please share your pulse oximeter oxygen reading, SpO2 percentage.",
-            "hi": "कृपया अपने ऑक्सीमीटर की ऑक्सीजन रीडिंग (SpO2 प्रतिशत) बताइए।",
-            "mr": "कृपया पल्स ऑक्सिमीटरवरील ऑक्सिजनची पातळी (SpO2 टक्केवारी) सांगा."
+            "en": "Thank you. Please share your pulse oximeter oxygen reading, SpO2 percentage.",
+            "hi": "ठीक है। अब अपने ऑक्सीमीटर की ऑक्सीजन रीडिंग बताइए।",
+            "mr": "ठीक आहे. पुढचा प्रश्न विचारते. ऑक्सिमीटरवर ऑक्सिजन किती टक्के दाखवतंय?"
         },
         "VITALS_CONFIRMATION_READBACK": {
-            "en": "I recorded your {vital_name} as {value} {unit}. Is that correct?",
-            "hi": "मैंने आपका {vital_name} {value} {unit} दर्ज किया है। क्या यह सही है?",
-            "mr": "मी तुमचे {vital_name} {value} {unit} नोंदवले आहे. हे बरोबर आहे का?"
+            "en": "I noted your {vital_name} as {value} {unit}.",
+            "hi": "मैंने {vital_name} {value} {unit} दर्ज कर लिया है।",
+            "mr": "मी {vital_name} {value} {unit} नोंदवलं आहे."
         },
         "VITALS_IMPLAUSIBLE_REASK": {
             "en": "That reading of {value} seems unusually high or low. Let us verify together: could you check your monitor and read the numbers once more?",
@@ -108,64 +133,69 @@ class LanguageService:
             "mr": "अभिनंदन {name} जी! तुम्ही तुमचा {programme_days} दिवसांचा रिकव्हरी कार्यक्रम यशस्वीरीत्या पूर्ण केला आहे. तुमच्या काळजीवाहू टीमला तुमच्या प्रगतीचा अभिमान आहे. नेहमी निरोगी राहा!"
         },
         "IDENTITY_CLARIFICATION": {
-            "en": "Hello! This is your AI Care Companion calling for {name}. To protect your privacy, could you confirm if you are {name}?",
-            "hi": "नमस्ते! मैं {name} जी के लिए AI केयर साथी से कॉल कर रहा हूँ। आपकी सुरक्षा के लिए, क्या आप पुष्टि कर सकते हैं कि क्या आप {name} जी हैं?",
-            "mr": "नमस्कार! मी {name} यांच्यासाठी AI केअर सोबती कडून कॉल केला आहे. आपल्या गोपनीयतेसाठी, कृपया पुष्टी कराल का की आपण {name} आहात?"
+            "en": "Hello, this is your AI Care Companion calling for {name}. Could you confirm if I am speaking with {name}, or a family caregiver?",
+            "hi": "नमस्ते, मैं {name} जी के लिए AI केयर साथी से बोल रही हूँ। क्या आप {name} जी हैं या परिवार के कोई सदस्य?",
+            "mr": "नमस्कार, मी {name} यांच्यासाठी AI केअर साथीकडून बोलतेय. मी {name} यांच्याशी बोलतेय का, की घरचे कोणी बोलताय?"
         },
         "WELLBEING_ACK_PAIN_PROMPT": {
-            "en": "Thank you for sharing that. Are you experiencing any pain today? If yes, on a scale of 0 to 10, how would you rate it?",
-            "hi": "बताने के लिए धन्यवाद। क्या आज आपको कोई दर्द या तकलीफ महसूस हो रही है? यदि हाँ, तो 0 से 10 के पैमाने पर आप इसे कितना बताएँगे?",
-            "mr": "सांगितल्याबद्दल धन्यवाद. आज तुम्हाला कुठेही वेदना किंवा दुखणे जाणवत आहे का? असल्यास, 0 ते 10 च्या प्रमाणात किती त्रास आहे?"
+            "en": "Thank you for sharing that. Let me ask the next question: are you experiencing any pain today, from 0 to 10?",
+            "hi": "बताने के लिए धन्यवाद। अगला सवाल: क्या आज आपको कहीं दर्द महसूस हो रहा है, 0 से 10 में?",
+            "mr": "ठीक आहे. पुढचा प्रश्न विचारते. तुम्हाला कुठे दुखतंय का? असल्यास ० ते १० मध्ये किती?"
+        },
+        "WELLBEING_IMPROVED_ACK_PAIN_PROMPT": {
+            "en": "Glad to hear you are feeling better today. Next question: are you experiencing any pain right now, from 0 to 10?",
+            "hi": "यह सुनकर अच्छा लगा कि आज आप पहले से बेहतर महसूस कर रहे हैं। अगला सवाल: क्या अभी आपको कहीं दर्द हो रहा है, 0 से 10 में?",
+            "mr": "हे ऐकून छान वाटलं की आज तुम्हाला कालपेक्षा बरं वाटतंय. पुढचा प्रश्न: आता तुम्हाला कुठे दुखतंय का? असल्यास ० ते १० मध्ये किती?"
         },
         "MEDICATION_TAKEN_ACK": {
-            "en": "Great, I have recorded your dose of {medicine_name} as taken.",
-            "hi": "बहुत अच्छा, मैंने दर्ज कर लिया है कि आपने अपनी {medicine_name} दवा ले ली है।",
-            "mr": "खूप छान, मी नोंद केली आहे की तुम्ही तुमची {medicine_name} ही गोळी घेतली आहे."
+            "en": "Great, I have recorded that you took {medicine_name}.",
+            "hi": "बहुत अच्छा, मैंने दर्ज कर लिया है कि आपने {medicine_name} ले ली है।",
+            "mr": "खूप छान, तुम्ही {medicine_name} घेतली आहे असं नोंदवलं आहे."
         },
         "MEDICATION_MISSED_ACK": {
-            "en": "I have noted that you missed {medicine_name}. Please do not take an extra dose without consulting your doctor.",
-            "hi": "मैंने दर्ज कर लिया है कि आपकी {medicine_name} छूट गई है। कृपया डॉक्टर से पूछे बिना अतिरिक्त खुराक न लें।",
-            "mr": "मी नोंद केली आहे की तुमची {medicine_name} औषध चुकले आहे. कृपया डॉक्टरांच्या सल्ल्याशिवाय दुप्पट मात्रा घेऊ नका."
+            "en": "I have noted that you missed {medicine_name}. Please do not take an extra dose without asking your doctor.",
+            "hi": "मैंने नोट कर लिया है कि {medicine_name} छूट गई है। बिना डॉक्टर से पूछे अतिरिक्त खुराक न लें।",
+            "mr": "तुमची {medicine_name} राहिली आहे असं नोंदवलं आहे. डॉक्टरांना विचारल्याशिवाय जादा गोळी घेऊ नका."
         },
         "MEDICATION_DEFERRED_ACK": {
-            "en": "Understood. I will reschedule a reminder for your medication in 30 minutes.",
-            "hi": "समझ गया। मैं 30 मिनट में आपकी दवा के लिए दोबारा याद दिलाऊँगा।",
-            "mr": "समजले. मी 30 मिनिटांनंतर तुम्हाला औषधाची पुन्हा आठवण करून देईन."
+            "en": "Understood. I will remind you again in 30 minutes.",
+            "hi": "ठीक है, मैं 30 मिनट बाद फिर से याद दिला दूँगी।",
+            "mr": "ठीक आहे, मी ३० मिनिटांनी पुन्हा आठवण करून देईन."
         },
         "MEDICATION_UNCLEAR_ACK": {
-            "en": "I have noted that. Let us continue with your hydration and recovery check.",
-            "hi": "मैंने इसे दर्ज कर लिया है। आइए अब आपके पानी पीने और सेहत की स्थिति की बात करते हैं।",
-            "mr": "मी नोंद करून घेतली आहे. चला आता आपण पाणी पिणे आणि आरोग्याबद्दल पुढील माहिती घेऊया."
+            "en": "Got it. Let us move to the next question.",
+            "hi": "ठीक है, अब अगला सवाल पूछती हूँ।",
+            "mr": "ठीक आहे. पुढचा प्रश्न विचारते."
         },
         "LIFESTYLE_HYDRATION_PROMPT": {
-            "en": "Have you been drinking water regularly today? Are you able to drink water at your scheduled intervals?",
-            "hi": "क्या आज आप नियमित रूप से पर्याप्त पानी पी रहे हैं? क्या आप समय पर पानी पी पा रहे हैं?",
-            "mr": "तुम्ही आज वेळेवर आणि पुरेसे पाणी पीत आहात का? योग्य अंतराने पाणी पिणे शक्य होत आहे का?"
+            "en": "Have you been drinking enough water today?",
+            "hi": "क्या आप आज पर्याप्त पानी पी रहे हैं?",
+            "mr": "आज तुम्ही पुरेसं पाणी प्यायलात का?"
         },
         "APPOINTMENT_PROMPT": {
-            "en": "You have an upcoming appointment for {appointment_type} with {facility} on {time_str}. Will you be able to attend?",
-            "hi": "आपका {facility} में {time_str} को {appointment_type} का अपॉइंटमेंट निर्धारित है। क्या आप इसमें शामिल हो पाएँगे?",
-            "mr": "तुमची {facility} येथे {time_str} रोजी {appointment_type} साठी नियोजित भेट आहे. आपण उपस्थित राहू शकाल का?"
+            "en": "You have a {appointment_type} appointment at {facility} on {time_str}. Will you attend?",
+            "hi": "{facility} में {time_str} को आपका {appointment_type} अपॉइंटमेंट है। क्या आप जाएँगे?",
+            "mr": "{facility} इथे {time_str} ला तुमची {appointment_type} साठी भेट आहे. तुम्ही याल का?"
         },
         "APPOINTMENT_CONFIRMED": {
-            "en": "Thank you, your appointment attendance is confirmed.",
-            "hi": "धन्यवाद, आपकी अपॉइंटमेंट की उपस्थिति की पुष्टि हो गई है।",
-            "mr": "धन्यवाद, आपल्या भेटीची उपस्थिती निश्चित झाली आहे."
+            "en": "Thank you, your appointment is confirmed.",
+            "hi": "धन्यवाद, आपकी अपॉइंटमेंट की पुष्टि हो गई है।",
+            "mr": "धन्यवाद, तुमची भेट निश्चित झाली आहे."
         },
         "APPOINTMENT_RESCHEDULE": {
-            "en": "I have raised a rescheduling task for your care team. They will contact you with alternate times.",
-            "hi": "मैंने आपकी केयर टीम को समय बदलने का अनुरोध भेज दिया है। वे नए समय के साथ आपसे संपर्क करेंगे।",
-            "mr": "मी आपल्या केअर टीमला वेळ बदलण्याची विनंती पाठवली आहे. ते नव्या वेळेसह आपल्याशी संपर्क साधतील."
+            "en": "I have sent a reschedule request to your care team.",
+            "hi": "मैंने समय बदलने का अनुरोध आपकी केयर टीम को भेज दिया है।",
+            "mr": "वेळ बदलण्याची विनंती केअर टीमकडे पाठवली आहे."
         },
         "APPOINTMENT_DECLINED": {
-            "en": "I have noted that you cannot attend. Please ensure you reschedule as follow-ups are important.",
-            "hi": "मैंने दर्ज कर लिया है कि आप उपस्थित नहीं हो पाएँगे। कृपया जल्द नया समय अवश्य लें क्योंकि फॉलो-अप आवश्यक है।",
-            "mr": "मी नोंद केली आहे की आपण उपस्थित राहू शकणार नाही. कृपया नंतरची वेळ नक्की घ्या कारण तपासणी महत्त्वाची आहे."
+            "en": "I have noted that you cannot attend. Please reschedule soon.",
+            "hi": "मैंने नोट कर लिया है। कृपया जल्द नया समय ले लें।",
+            "mr": "ठीक आहे, मी नोंद केली आहे. कृपया लवकरच नवीन वेळ घ्या."
         },
         "WRAP_UP_COMPLETE": {
-            "en": "Thank you for completing your daily recovery check-in, {name}. Your care team has received your updates. Rest well and stay healthy. Goodbye!",
-            "hi": "अपनी दैनिक रिकवरी जाँच पूरी करने के लिए धन्यवाद, {name} जी। आपकी केयर टीम को आपकी सभी जानकारियाँ मिल गई हैं। आराम करें और स्वस्थ रहें। नमस्ते!",
-            "mr": "आपली दैनंदिन रिकव्हरी तपासणी पूर्ण केल्याबद्दल मनःपूर्वक धन्यवाद, {name} जी. डॉक्टरांच्या टीमला आपली सर्व माहिती पोहोचली आहे. विश्रांती घ्या आणि निरोगी राहा. नमस्कार!"
+            "en": "Thank you for completing today's check-in, {name}. Your care team has your updates. Take care and goodbye!",
+            "hi": "आज की जाँच पूरी करने के लिए धन्यवाद, {name} जी। आपकी जानकारी केयर टीम को भेज दी गई है। अपना ध्यान रखें, नमस्ते!",
+            "mr": "आजची तपासणी पूर्ण केल्याबद्दल धन्यवाद, {name}. तुमची माहिती डॉक्टरांच्या टीमकडे पाठवली आहे. काळजी घ्या, नमस्कार!"
         }
     }
 
@@ -208,58 +238,76 @@ class LanguageService:
         return None
 
     @classmethod
+    def normalize_indic_digits_and_words(cls, text: str) -> str:
+        """Converts Devanagari digits (०-९) and common Hindi/Marathi 0-10 words into ASCII digits."""
+        if not text:
+            return ""
+        dev_digit_map = str.maketrans("०१२३४५६७८९", "0123456789")
+        normalized = text.translate(dev_digit_map)
+        word_map = {
+            "शून्य": "0", "नहीं": "0", "जीरो": "0", "zero": "0",
+            "एक": "1", "दो": "2", "दोन": "2", "तीन": "3", "चार": "4",
+            "पाँच": "5", "पांच": "5", "छह": "6", "सहा": "6", "सात": "7",
+            "आठ": "8", "नौ": "9", "नऊ": "9", "दस": "10", "दहा": "10",
+        }
+        for w, d in word_map.items():
+            if w in normalized:
+                normalized = normalized.replace(w, f" {d} ")
+        return normalized
+
+    @classmethod
     def parse_code_mixed_medication_response(cls, text: str) -> Tuple[str, Optional[str]]:
         """
-        LN-04: Interpret code-mixed speech (regional language with English drug/clinical terms).
+        LN-04: Interpret code-mixed & Devanagari speech (regional language with English clinical terms).
         Returns (status: 'TAKEN' | 'MISSED' | 'DEFERRED' | 'UNKNOWN', stated_reason: Optional[str])
         """
         text_lower = text.lower()
 
         # Check "Remind me later" / deferral triggers (MD-04)
         if any(term in text_lower for term in [
-            "later", "remind me later", "after some time", "baad me", "baad mein", "thodi der me", 
-            "nantar", "thodya velani", "nantar gheto", "nantar ghein", "call me back"
+            "later", "remind me later", "after some time", "baad me", "baad mein", "thodi der me",
+            "nantar", "thodya velani", "nantar gheto", "nantar ghein", "call me back",
+            "बाद में", "बादमे", "थोड़ी देर", "नंतर", "थोड्या वेळाने", "पुन्हा आठवण"
         ]):
             return "DEFERRED", "Patient requested reminder later"
 
-        # Check positive confirmation triggers (MD-02)
-        taken_terms = [
-            "yes", "taken", "took", "i took it", "have taken", "done", 
-            "le li", "le liya", "kha li", "kha liya", "pe li", "pe liya", "khaa li",
-            "ghetli", "aadhi ghetli", "ghetla", "khalii", "khall", "piylo", "sampli", "ho ghetli"
-        ]
-        if any(term in text_lower for term in taken_terms):
-            return "TAKEN", None
-
-        # Check missed triggers with reasons (MD-03)
+        # Check missed triggers BEFORE taken so "नहीं ली" / "नाही घेतली" does not false-match "ली"/"घेतली"
         missed_terms = [
             "no", "not yet", "missed", "forgot", "did not take", "haven't",
             "nahi li", "nahi liya", "nahi khaya", "nahi khayi", "bhul gaya", "bhul gayi", "chhoot gayi", "khatam ho gayi",
-            "nahi ghetli", "nahi ghetla", "visarlo", "visarli", "sampali", "tras hoto", "chhakkar"
+            "nahi ghetli", "nahi ghetla", "visarlo", "visarli", "sampali", "tras hoto", "chhakkar",
+            "नहीं", "नही", "नहीं ली", "भूल गया", "भूल गई", "छूट गई", "खत्म हो गई", "चक्कर",
+            "नाही", "घेतली नाही", "घेतले नाही", "विसरलो", "विसरली", "चुकली", "संपली"
         ]
         if any(term in text_lower for term in missed_terms):
-            # Extract common reasons
             reason = "Patient reported not taken"
-            if "bhul" in text_lower or "visar" in text_lower or "forgot" in text_lower:
+            if any(k in text_lower for k in ["bhul", "visar", "forgot", "भूल", "विसर"]):
                 reason = "Forgot dose"
-            elif "khatam" in text_lower or "samp" in text_lower or "out of stock" in text_lower or "stock" in text_lower:
+            elif any(k in text_lower for k in ["khatam", "samp", "out of stock", "stock", "खत्म", "संप"]):
                 reason = "Medication out of stock"
-            elif "side effect" in text_lower or "chhakkar" in text_lower or "chakkar" in text_lower or "dizziness" in text_lower or "tras" in text_lower or "vomit" in text_lower or "nausea" in text_lower or "unwell" in text_lower:
+            elif any(k in text_lower for k in ["side effect", "chhakkar", "chakkar", "dizziness", "tras", "vomit", "nausea", "unwell", "चक्कर", "त्रास"]):
                 reason = "Side effects / feeling unwell"
             return "MISSED", reason
+
+        # Check positive confirmation triggers (MD-02)
+        taken_terms = [
+            "yes", "taken", "took", "i took it", "have taken", "done",
+            "le li", "le liya", "kha li", "kha liya", "pe li", "pe liya", "khaa li",
+            "ghetli", "aadhi ghetli", "ghetla", "khalii", "khall", "piylo", "sampli", "ho ghetli",
+            "हाँ", "हां", "ले ली", "ली है", "लिया है", "खा ली", "हो", "होय", "घेतली", "घेतले", "घेतलं"
+        ]
+        if any(term in text_lower for term in taken_terms):
+            return "TAKEN", None
 
         return "UNKNOWN", None
 
     @classmethod
     def parse_vitals_reading_from_speech(cls, vital_type: str, text: str) -> Optional[Tuple[float, Optional[float]]]:
         """
-        Extracts numbers from code-mixed speech for vitals (VT-01).
-        Supports:
-        - "120 over 80", "120 aani 80", "130 aur 85", "120/80"
-        - "sugar 140", "pulse 72", "oxygen 97"
+        Extracts numbers from code-mixed & Devanagari speech for vitals (VT-01).
         """
-        # Find all integer or float numbers
-        numbers = re.findall(r"\b\d+(?:\.\d+)?\b", text)
+        normalized = cls.normalize_indic_digits_and_words(text)
+        numbers = re.findall(r"\b\d+(?:\.\d+)?\b", normalized)
         if not numbers:
             return None
 
@@ -270,7 +318,72 @@ class LanguageService:
                 return (sys, dia)
             elif len(numbers) == 1:
                 return (float(numbers[0]), None)
-        else:
-            return (float(numbers[0]), None)
-            
-        return None
+        return (float(numbers[0]), None)
+
+    @classmethod
+    def transliterate_devanagari_to_phonetic(cls, text: str) -> str:
+        """Converts Devanagari text to approximate phonetic ASCII for bilingual name matching."""
+        if not text or not re.search(r"[\u0900-\u097F]", text):
+            return (text or "").lower()
+        vowels = {
+            "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+            "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "अं": "an", "अः": "ah",
+        }
+        matras = {
+            "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo", "ृ": "ri",
+            "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ं": "n", "ँ": "n", "ः": "h", "्": "",
+        }
+        consonants = {
+            "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+            "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+            "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+            "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+            "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+            "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+            "ष": "sh", "स": "s", "ह": "h", "ळ": "l", "क्ष": "ksh", "ज्ञ": "gya",
+        }
+        out = []
+        i = 0
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if ch in vowels:
+                out.append(vowels[ch])
+            elif ch in consonants:
+                base = consonants[ch]
+                nxt = text[i + 1] if i + 1 < n else ""
+                if nxt in matras:
+                    out.append(base + matras[nxt])
+                    i += 1
+                else:
+                    out.append(base + "a")
+            elif ch in matras:
+                out.append(matras[ch])
+            else:
+                out.append(ch)
+            i += 1
+        return "".join(out).lower()
+
+    @classmethod
+    def caregiver_name_matches(cls, caregiver_name: str, utterance: str) -> bool:
+        """Matches English or Devanagari caregiver name against spoken/typed utterance."""
+        if not caregiver_name or not utterance:
+            return False
+        utt_low = utterance.lower()
+        utt_phon = cls.transliterate_devanagari_to_phonetic(utterance)
+
+        def _skeleton(s: str) -> str:
+            return (
+                s.lower()
+                .replace("ee", "i")
+                .replace("oo", "u")
+                .replace("aa", "a")
+                .replace("w", "v")
+            )
+
+        utt_skel = _skeleton(utt_phon)
+        parts = [p.strip().lower() for p in re.split(r"\s+", caregiver_name) if len(p.strip()) >= 3]
+        for part in parts:
+            if part in utt_low or _skeleton(part) in utt_skel:
+                return True
+        return False

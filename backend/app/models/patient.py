@@ -30,6 +30,7 @@ class Patient(Base):
     dob = Column(Date, nullable=False)
     gender = Column(String(32), nullable=False)
     phone = Column(String(32), nullable=False, index=True)
+    whatsapp_number = Column(String(32), nullable=True)
     email = Column(String(128), nullable=True)
     address = Column(String(512), nullable=True)
     emergency_contact_phone = Column(String(32), nullable=True)
@@ -87,6 +88,7 @@ class Caregiver(Base):
     name = Column(String(128), nullable=False)
     relationship = Column(String(64), nullable=False) # e.g. "Spouse", "Daughter", "Son"
     phone = Column(String(32), nullable=False)
+    whatsapp_number = Column(String(32), nullable=True)
     email = Column(String(128), nullable=True)
     
     # Consented information categories & channels (ON-03, GV-02, ES-04, PR-03)

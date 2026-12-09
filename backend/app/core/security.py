@@ -128,6 +128,119 @@ def verify_jwt_token(token: str, secret: str = settings.SUPABASE_JWT_SECRET) -> 
     except Exception:
         return None
 
+def create_signed_media_token(
+    recording_id: str,
+    session_id: str,
+    expires_in_seconds: int = 300
+) -> str:
+    """
+    Creates a short-lived HMAC-SHA256 token scoped strictly to fetching one converted MP3
+    recording over the signed media route. Never embeds PII or acts as a user session token.
+    """
+    return create_access_token(
+        {
+            "typ": "SIGNED_MEDIA",
+            "purpose": "whatsapp_recording_media",
+            "rec_id": recording_id,
+            "sess_id": session_id,
+        },
+        expires_in_seconds=max(30, int(expires_in_seconds)),
+    )
+
+
+def verify_signed_media_token(token: str, expected_recording_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Verifies signature, expiration, scope, and recording ID match for signed media downloads.
+    """
+    if not token:
+        return None
+    payload = verify_jwt_token(token.strip())
+    if not payload:
+        return None
+    if payload.get("typ") != "SIGNED_MEDIA":
+        return None
+    if payload.get("purpose") != "whatsapp_recording_media":
+        return None
+    if payload.get("rec_id") != expected_recording_id:
+        return None
+    return payload
+
+
+def create_sms_recording_link_token(
+    recording_id: str,
+    session_id: str,
+    recipient_role: str,
+    recipient_id: str,
+    expires_in_seconds: int = 86400,
+) -> str:
+    """
+    Creates an expiring SMS playback invitation token containing zero patient PHI.
+    Requires recipient verification before unlocking audio access.
+    """
+    return create_access_token(
+        {
+            "typ": "SMS_RECORDING_LINK",
+            "purpose": "sms_recording_access",
+            "rec_id": recording_id,
+            "sess_id": session_id,
+            "role": recipient_role,
+            "recip_id": recipient_id,
+        },
+        expires_in_seconds=max(60, int(expires_in_seconds)),
+    )
+
+
+def verify_sms_recording_link_token(token: str, expected_recording_id: str) -> Optional[Dict[str, Any]]:
+    if not token:
+        return None
+    payload = verify_jwt_token(token.strip())
+    if not payload:
+        return None
+    if payload.get("typ") != "SMS_RECORDING_LINK":
+        return None
+    if payload.get("purpose") != "sms_recording_access":
+        return None
+    if payload.get("rec_id") != expected_recording_id:
+        return None
+    return payload
+
+
+def create_sms_verified_audio_token(
+    recording_id: str,
+    session_id: str,
+    recipient_role: str,
+    recipient_id: str,
+    expires_in_seconds: int = 600,
+) -> str:
+    """Short-lived token minted ONLY after recipient DOB + phone verification passes."""
+    return create_access_token(
+        {
+            "typ": "SMS_VERIFIED_AUDIO",
+            "purpose": "sms_verified_playback",
+            "rec_id": recording_id,
+            "sess_id": session_id,
+            "role": recipient_role,
+            "recip_id": recipient_id,
+        },
+        expires_in_seconds=max(60, int(expires_in_seconds)),
+    )
+
+
+def verify_sms_verified_audio_token(token: str, expected_recording_id: str) -> Optional[Dict[str, Any]]:
+    if not token:
+        return None
+    payload = verify_jwt_token(token.strip())
+    if not payload:
+        return None
+    if payload.get("typ") != "SMS_VERIFIED_AUDIO":
+        return None
+    if payload.get("purpose") != "sms_verified_playback":
+        return None
+    if payload.get("rec_id") != expected_recording_id:
+        return None
+    return payload
+
+
 security_scheme = HTTPBearer(auto_error=False)
 
 def get_current_user(
@@ -153,7 +266,7 @@ def get_current_user(
 
     # 1. Verify token signature and expiration
     payload = verify_jwt_token(token)
-    if not payload:
+    if not payload or payload.get("typ") in ("SIGNED_MEDIA", "SMS_RECORDING_LINK", "SMS_VERIFIED_AUDIO"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired session token. Please log in again.",

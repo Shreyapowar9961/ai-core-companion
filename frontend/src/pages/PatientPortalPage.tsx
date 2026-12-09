@@ -568,19 +568,6 @@ export const PatientPortalPage: React.FC = () => {
 
       {/* Main Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full">
-        {/* Banner: Honest Simulation Indicator */}
-        <div className="mb-6 p-3 rounded-xl bg-gradient-to-r from-indigo-50 to-emerald-50 border border-indigo-100 flex items-center justify-between text-xs text-slate-700">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>
-              <strong>{t.simulated_notice}</strong>: Connected directly to Supabase PostgreSQL database. No paid telephony or external SMS charges.
-            </span>
-          </div>
-          <span className="font-semibold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md">
-            ₹0 Secure Simulation
-          </span>
-        </div>
-
         {/* Success Alert */}
         {actionSuccess && (
           <div className="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2 shadow-sm animate-fade-in">

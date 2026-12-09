@@ -2,10 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../api/client';
-import { Patient, SymptomCheckin, VitalReading, CallSession, Alert, DailyProgressScore } from '../types';
+import { Patient, SymptomCheckin, VitalReading, CallSession, Alert, DailyProgressScore, WhatsAppAutomatedSendResponse } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { PrescriptionVerificationModal } from '../components/PrescriptionVerificationModal';
 import { MonitoringPlanModal } from '../components/MonitoringPlanModal';
+import { AuthenticatedAudioPlayer } from '../components/AuthenticatedAudioPlayer';
 import {
   ArrowLeft,
   User,
@@ -25,6 +26,8 @@ import {
   FileText,
   Sparkles,
   MessageSquare,
+  MessageCircle,
+  Edit2,
   Star,
   Upload
 } from 'lucide-react';
@@ -61,6 +64,20 @@ export const PatientDetailPage: React.FC = () => {
   // Consent & Lifecycle actions
   const [pauseReason, setPauseReason] = useState('');
   const [showPauseModal, setShowPauseModal] = useState(false);
+
+  // Contact edit & WhatsApp sharing
+  const [editingContact, setEditingContact] = useState(false);
+  const [editPhone, setEditPhone] = useState('');
+  const [editWhatsapp, setEditWhatsapp] = useState('');
+  const [savingContact, setSavingContact] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const [editingCaregiverId, setEditingCaregiverId] = useState<string | null>(null);
+  const [editCgWhatsapp, setEditCgWhatsapp] = useState('');
+  const [editCgWhatsappOptIn, setEditCgWhatsappOptIn] = useState(false);
+  const [savingCaregiver, setSavingCaregiver] = useState(false);
+  const [caregiverError, setCaregiverError] = useState<string | null>(null);
+  const [waShareBanner, setWaShareBanner] = useState<WhatsAppAutomatedSendResponse | null>(null);
+  const [waShareError, setWaShareError] = useState<string | null>(null);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -350,7 +367,7 @@ export const PatientDetailPage: React.FC = () => {
             { id: 'prescriptions', label: `Prescription Management (${prescriptions.length})` },
             { id: 'monitoring', label: `Monitoring & Tasks (${monitoringTasks.length})` },
             { id: 'calls', label: `Call History (${calls.length})` },
-            { id: 'comms', label: `Simulated Channels (${comms.length})` },
+            { id: 'comms', label: `Communications (${comms.length})` },
             { id: 'feedback', label: `Feedback (${feedbacks.length})` },
           ].map((tab) => (
             <button
@@ -378,7 +395,7 @@ export const PatientDetailPage: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-5 h-5 text-indigo-400 shrink-0" />
                   <span className="font-bold text-sm tracking-tight text-white">
-                    Evidence-Based Clinical Recovery Summary (Phase 6)
+                    Clinical Recovery Summary
                   </span>
                 </div>
                 <span className="text-[11px] font-mono text-indigo-300 bg-white/10 px-2.5 py-1 rounded-md border border-white/10">
@@ -413,10 +430,74 @@ export const PatientDetailPage: React.FC = () => {
           
           {/* Demographics & Caregiver Card */}
           <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
-            <h3 className="font-bold text-sm text-slate-900 flex items-center space-x-2">
-              <User className="w-4 h-4 text-indigo-600" />
-              <span>Demographics & Contact</span>
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm text-slate-900 flex items-center space-x-2">
+                <User className="w-4 h-4 text-indigo-600" />
+                <span>Demographics & Contact</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditPhone(patient.phone || '');
+                  setEditWhatsapp(patient.whatsapp_number || '');
+                  setContactError(null);
+                  setEditingContact(!editingContact);
+                }}
+                className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1"
+              >
+                <Edit2 className="w-3 h-3" />
+                <span>{editingContact ? 'Cancel' : 'Edit Contact'}</span>
+              </button>
+            </div>
+            {editingContact && (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-0.5">Primary Phone (International e.g. +91...)</label>
+                  <input
+                    type="tel"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    placeholder="Enter number with country code"
+                    className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-0.5">Patient WhatsApp Number (Optional override, with country code)</label>
+                  <input
+                    type="tel"
+                    value={editWhatsapp}
+                    onChange={(e) => setEditWhatsapp(e.target.value)}
+                    placeholder="Enter number with country code"
+                    className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
+                  />
+                </div>
+                {contactError && <p className="text-[11px] text-rose-600">{contactError}</p>}
+                <button
+                  type="button"
+                  disabled={savingContact || !editPhone.trim()}
+                  onClick={async () => {
+                    if (!token) return;
+                    setSavingContact(true);
+                    setContactError(null);
+                    try {
+                      const updated = await apiClient.updatePatientProfile(token, patient.id, {
+                        phone: editPhone.trim(),
+                        whatsapp_number: editWhatsapp.trim() || undefined,
+                      });
+                      setPatient(updated);
+                      setEditingContact(false);
+                    } catch (err: any) {
+                      setContactError(err?.message || 'Failed to update contact numbers.');
+                    } finally {
+                      setSavingContact(false);
+                    }
+                  }}
+                  className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-semibold px-3 py-1.5 rounded-lg text-xs"
+                >
+                  {savingContact ? 'Saving...' : 'Save Contact Numbers'}
+                </button>
+              </div>
+            )}
             <div className="space-y-2 text-xs">
               <div className="flex justify-between py-1 border-b border-slate-100">
                 <span className="text-slate-500">Full Name</span>
@@ -430,6 +511,12 @@ export const PatientDetailPage: React.FC = () => {
                 <span className="text-slate-500">Primary Phone</span>
                 <span className="font-semibold text-slate-800">{patient.phone}</span>
               </div>
+              {patient.whatsapp_number && (
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <span className="text-slate-500">WhatsApp Number</span>
+                  <span className="font-semibold text-emerald-700">{patient.whatsapp_number}</span>
+                </div>
+              )}
               <div className="flex justify-between py-1 border-b border-slate-100">
                 <span className="text-slate-500">Preferred Language</span>
                 <span className="font-bold text-indigo-700 uppercase">{patient.preferred_language}</span>
@@ -445,17 +532,155 @@ export const PatientDetailPage: React.FC = () => {
             </div>
 
             {/* Caregivers */}
-            <div className="pt-2">
-              <h4 className="font-semibold text-xs text-slate-800 mb-2">Designated Caregivers</h4>
-              {patient.caregivers && patient.caregivers.map((cg) => (
-                <div key={cg.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
-                  <div className="flex justify-between">
-                    <span className="font-bold text-slate-800">{cg.name} ({cg.relationship})</span>
-                    <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-sm font-semibold">Authorized</span>
-                  </div>
-                  <p className="text-slate-500 text-[11px]">{cg.phone} · {cg.email}</p>
+            <div className="pt-3 border-t border-slate-100 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-semibold text-xs text-slate-800">Designated Caregivers</h4>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-semibold border ${
+                    patient.consent?.caregiver_disclosure
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                  title="Controlled by the patient's own disclosure consent"
+                >
+                  Patient Share Permission: {patient.consent?.caregiver_disclosure ? 'Granted' : 'Not granted'}
+                </span>
+              </div>
+
+              {patient.caregivers && patient.caregivers.length > 0 ? (
+                <div className="space-y-2.5">
+                  {patient.caregivers.map((cg) => {
+                    const hasWaOptIn = (cg.consented_channels || []).some(
+                      (ch) => String(ch).toUpperCase() === 'WHATSAPP'
+                    );
+                    const isEditingCg = editingCaregiverId === cg.id;
+
+                    return (
+                      <div key={cg.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-800 block">
+                              {cg.name} ({cg.relationship})
+                            </span>
+                            <p className="text-slate-500 text-[11px] mt-0.5">
+                              Phone: {cg.phone}{cg.email ? ` · ${cg.email}` : ''}
+                            </p>
+                            <p className="text-slate-600 text-[11px] mt-0.5">
+                              WhatsApp:{' '}
+                              <span className="font-semibold text-slate-800">
+                                {cg.whatsapp_number || 'Not set'}
+                              </span>
+                            </p>
+                          </div>
+
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded-sm font-semibold ${cg.is_authorized ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>
+                              {cg.is_authorized ? 'Authorized' : 'Unauthorized'}
+                            </span>
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded-sm font-semibold ${hasWaOptIn ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}`}>
+                              {hasWaOptIn ? 'WhatsApp Opted In' : 'WhatsApp Not Opted In'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-1 border-t border-slate-200/70">
+                          <span className="text-[10px] text-slate-400">
+                            Separate from patient share permission
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isEditingCg) {
+                                setEditingCaregiverId(null);
+                                setCaregiverError(null);
+                              } else {
+                                setEditingCaregiverId(cg.id);
+                                setEditCgWhatsapp(cg.whatsapp_number || '');
+                                setEditCgWhatsappOptIn(hasWaOptIn);
+                                setCaregiverError(null);
+                              }
+                            }}
+                            className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1"
+                          >
+                            <Edit2 className="w-3 h-3" />
+                            <span>{isEditingCg ? 'Cancel' : 'Edit WhatsApp & Opt-In'}</span>
+                          </button>
+                        </div>
+
+                        {isEditingCg && (
+                          <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2.5">
+                            <div>
+                              <label className="font-semibold text-slate-700 block mb-0.5">
+                                Caretaker WhatsApp Number (with country code)
+                              </label>
+                              <input
+                                type="tel"
+                                value={editCgWhatsapp}
+                                onChange={(e) => setEditCgWhatsapp(e.target.value)}
+                                placeholder="Enter number with country code"
+                                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-xs"
+                              />
+                            </div>
+
+                            <label className="flex items-start gap-2 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={editCgWhatsappOptIn}
+                                onChange={(e) => setEditCgWhatsappOptIn(e.target.checked)}
+                                className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              <span className="text-[11px] text-slate-700 leading-snug">
+                                <strong>Caretaker explicitly opted in to WhatsApp notifications</strong>
+                                <span className="block text-[10px] text-slate-500">
+                                  Default unchecked. Separate from patient permission to share with caretaker.
+                                </span>
+                              </span>
+                            </label>
+
+                            {caregiverError && <p className="text-[11px] text-rose-600">{caregiverError}</p>}
+
+                            <button
+                              type="button"
+                              disabled={savingCaregiver}
+                              onClick={async () => {
+                                if (!token) return;
+                                setSavingCaregiver(true);
+                                setCaregiverError(null);
+                                try {
+                                  const updatedCg = await apiClient.updateCaregiver(token, patient.id, cg.id, {
+                                    whatsapp_number: editCgWhatsapp.trim(),
+                                    whatsapp_opt_in: editCgWhatsappOptIn,
+                                  });
+                                  setPatient((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          caregivers: (prev.caregivers || []).map((item) =>
+                                            item.id === updatedCg.id ? updatedCg : item
+                                          ),
+                                        }
+                                      : prev
+                                  );
+                                  setEditingCaregiverId(null);
+                                } catch (err: any) {
+                                  setCaregiverError(err?.message || 'Failed to update caretaker settings.');
+                                } finally {
+                                  setSavingCaregiver(false);
+                                }
+                              }}
+                              className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-semibold px-3 py-1.5 rounded-lg text-xs"
+                            >
+                              {savingCaregiver ? 'Saving...' : 'Save Caretaker Settings'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              ))}
+              ) : (
+                <p className="text-xs text-slate-400">No designated caregivers recorded.</p>
+              )}
             </div>
           </div>
 
@@ -688,19 +913,31 @@ export const PatientDetailPage: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
               <div>
                 <p className="text-slate-500 text-[11px]">Hydration Goal</p>
-                <p className="font-bold text-slate-800">{patient.care_plan?.hydration_target_glasses} glasses / day</p>
+                <p className="font-bold text-slate-800">
+                  {patient.care_plan?.hydration_target_glasses != null
+                    ? `${patient.care_plan.hydration_target_glasses} glasses / day`
+                    : 'Not set'}
+                </p>
               </div>
               <div>
                 <p className="text-slate-500 text-[11px]">Hydration Interval</p>
-                <p className="font-bold text-slate-800">Every {patient.care_plan?.hydration_interval_hours} hours</p>
+                <p className="font-bold text-slate-800">
+                  {patient.care_plan?.hydration_interval_hours != null
+                    ? `Every ${patient.care_plan.hydration_interval_hours} hours`
+                    : 'Not set'}
+                </p>
               </div>
               <div>
                 <p className="text-slate-500 text-[11px]">Walking Target</p>
-                <p className="font-bold text-slate-800">{patient.care_plan?.activity_target_minutes} mins / day</p>
+                <p className="font-bold text-slate-800">
+                  {patient.care_plan?.activity_target_minutes != null
+                    ? `${patient.care_plan.activity_target_minutes} mins / day`
+                    : 'Not set'}
+                </p>
               </div>
               <div>
                 <p className="text-slate-500 text-[11px]">Diet Instructions</p>
-                <p className="font-bold text-slate-800">{patient.care_plan?.diet_instructions || 'Prescribed Recovery Diet'}</p>
+                <p className="font-bold text-slate-800">{patient.care_plan?.diet_instructions || 'Not set'}</p>
               </div>
             </div>
           </div>
@@ -712,8 +949,29 @@ export const PatientDetailPage: React.FC = () => {
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-200">
             <h3 className="font-bold text-sm text-slate-900">Telephone Call Sessions</h3>
-            <p className="text-xs text-slate-500">Structured telephony records, attempt dispositions, and interrupted call recovery.</p>
+            <p className="text-xs text-slate-500">Structured telephony records, saved recordings, and WhatsApp patient sharing.</p>
           </div>
+          {waShareBanner && (
+            <div className="mx-4 mt-3 p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900 space-y-1">
+              <p className="font-bold">
+                {waShareBanner.already_sent
+                  ? 'WhatsApp messages already sent (duplicates prevented).'
+                  : `WhatsApp dispatch status: ${waShareBanner.overall_status.replace(/_/g, ' ')}`}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {waShareBanner.recipients.map((r) => (
+                  <span key={r.role} className="bg-white/80 px-2 py-0.5 rounded border border-slate-200 text-[11px]">
+                    {r.relationship} ({r.masked_number || 'N/A'}): Audio {r.audio_status}, Text {r.text_status}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {waShareError && (
+            <div className="mx-4 mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
+              {waShareError}
+            </div>
+          )}
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider font-semibold">
               <tr>
@@ -722,9 +980,9 @@ export const PatientDetailPage: React.FC = () => {
                 <th className="px-4 py-3">Language</th>
                 <th className="px-4 py-3">Duration</th>
                 <th className="px-4 py-3">Disposition</th>
-                <th className="px-4 py-3">Audio Recording (CV-08)</th>
+                <th className="px-4 py-3">Audio Recording</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Transcripts</th>
+                <th className="px-4 py-3 text-right">Actions & Transcripts</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -735,7 +993,10 @@ export const PatientDetailPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                calls.map((c) => (
+                calls.map((c) => {
+                  const recStatus = c.recording?.status || c.recording_status || (c.audio_url ? 'READY' : 'NONE');
+                  const recReady = recStatus === 'READY' || Boolean(c.audio_url);
+                  return (
                   <React.Fragment key={c.id}>
                     <tr className="hover:bg-slate-50 transition-colors">
                       <td className="px-4 py-3 font-medium text-slate-700">
@@ -746,13 +1007,24 @@ export const PatientDetailPage: React.FC = () => {
                       <td className="px-4 py-3 text-slate-600">{c.duration_seconds}s</td>
                       <td className="px-4 py-3 font-semibold text-slate-800">{c.disposition || 'IN_PROGRESS'}</td>
                       <td className="px-4 py-3">
-                        {c.audio_url ? (
-                          <audio
-                            controls
-                            preload="none"
-                            src={apiClient.getCallAudioStreamUrl(c.id)}
-                            className="h-7 w-44"
+                        {recReady ? (
+                          <AuthenticatedAudioPlayer
+                            compact
+                            token={token}
+                            recordingId={c.recording?.id}
+                            sessionId={c.id}
+                            buttonLabel="Play recording"
                           />
+                        ) : recStatus === 'PROCESSING' || recStatus === 'RECORDING' ? (
+                          <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200 animate-pulse">
+                            Processing recording
+                          </span>
+                        ) : recStatus === 'FAILED' ? (
+                          <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
+                            Recording failed
+                          </span>
+                        ) : recStatus === 'CONSENT_DECLINED' ? (
+                          <span className="text-[10px] font-semibold text-slate-500 italic">Consent declined</span>
                         ) : (
                           <span className="text-[10px] text-slate-400 italic">No audio recorded</span>
                         )}
@@ -760,7 +1032,27 @@ export const PatientDetailPage: React.FC = () => {
                       <td className="px-4 py-3">
                         <StatusBadge status={c.status} size="sm" />
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                        {c.status === 'COMPLETED' && recReady && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!token) return;
+                              setWaShareError(null);
+                              setWaShareBanner(null);
+                              try {
+                                const res = await apiClient.sendRecordingViaWhatsApp(token, c.id);
+                                setWaShareBanner(res);
+                              } catch (err: any) {
+                                setWaShareError(err?.message || 'Unable to send WhatsApp recording.');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition-colors"
+                          >
+                            <MessageCircle className="w-3 h-3" />
+                            <span>Send recording on WhatsApp</span>
+                          </button>
+                        )}
                         <button
                           onClick={() => setExpandedCallId(expandedCallId === c.id ? null : c.id)}
                           className="px-2.5 py-1 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 rounded-lg text-[11px] font-semibold transition-colors"
@@ -803,7 +1095,8 @@ export const PatientDetailPage: React.FC = () => {
                       </tr>
                     )}
                   </React.Fragment>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -817,10 +1110,10 @@ export const PatientDetailPage: React.FC = () => {
             <div>
               <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
                 <FileText className="w-5 h-5 text-emerald-600" />
-                <span>Prescription Upload & Free Local OCR (Phase 4)</span>
+                <span>Prescription Upload & Verification</span>
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                Upload scanned discharge prescriptions (PDF or image). Extracted with free local Tesseract OCR and verified by doctor.
+                Upload scanned discharge prescriptions (PDF or image) for automated medication extraction and clinician verification.
               </p>
             </div>
             <button
@@ -895,10 +1188,10 @@ export const PatientDetailPage: React.FC = () => {
             <div>
               <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
                 <Calendar className="w-5 h-5 text-indigo-600" />
-                <span>Automated Recovery Monitoring Tasks (Phase 3)</span>
+                <span>Automated Recovery Monitoring Tasks</span>
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                Database-persisted check-in schedule, response categorisation, and alert triggering.
+                Scheduled check-in plan, response categorisation, and clinical alert triggering.
               </p>
             </div>
             <button
@@ -958,22 +1251,19 @@ export const PatientDetailPage: React.FC = () => {
         </div>
       )}
 
-      {/* Tab 8: Simulated Channels (Phase 5) */}
+      {/* Tab 8: Communications */}
       {activeTab === 'comms' && (
         <div className="space-y-6">
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex items-center justify-between">
             <div>
               <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
                 <MessageSquare className="w-5 h-5 text-indigo-600" />
-                <span>Simulated Outbound Channels History (Phase 5)</span>
+                <span>Outbound Communications History</span>
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                Database-persisted records of simulated voice check-ins, WhatsApp alerts, and SMS reminders.
+                Recorded voice check-ins, WhatsApp alerts, and medication reminders for this patient.
               </p>
             </div>
-            <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl">
-              Honest Local Simulation (₹0 Cost)
-            </span>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">

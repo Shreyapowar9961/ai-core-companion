@@ -71,7 +71,33 @@ def init_database_startup(settings_obj=None, engine_obj=None, session_maker=None
                 # Development: preserve existing schema migration and seeding behavior
                 try:
                     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS patient_id VARCHAR(64);"))
-                    logger.info("Schema migration: user_profiles.patient_id column verified.")
+                    conn.execute(text("ALTER TABLE patients ADD COLUMN IF NOT EXISTS whatsapp_number VARCHAR(32);"))
+                    conn.execute(text("ALTER TABLE caregivers ADD COLUMN IF NOT EXISTS whatsapp_number VARCHAR(32);"))
+                    conn.execute(text("ALTER TABLE call_sessions ADD COLUMN IF NOT EXISTS clinician_id VARCHAR(64);"))
+                    conn.execute(text("ALTER TABLE call_sessions ADD COLUMN IF NOT EXISTS provider_call_sid VARCHAR(128);"))
+                    conn.execute(text("ALTER TABLE call_sessions ADD COLUMN IF NOT EXISTS recording_status VARCHAR(32) DEFAULT 'NONE' NOT NULL;"))
+                    conn.execute(text("ALTER TABLE call_sessions ADD COLUMN IF NOT EXISTS recording_error TEXT;"))
+                    conn.execute(text("ALTER TABLE call_recordings ADD COLUMN IF NOT EXISTS converted_storage_path VARCHAR(512);"))
+                    conn.execute(text("ALTER TABLE call_recordings ADD COLUMN IF NOT EXISTS meta_media_id VARCHAR(128);"))
+                    conn.execute(text("ALTER TABLE call_recordings ADD COLUMN IF NOT EXISTS meta_media_mime_type VARCHAR(64);"))
+                    conn.execute(text("ALTER TABLE whatsapp_recording_dispatches ADD COLUMN IF NOT EXISTS provider VARCHAR(32) DEFAULT 'meta' NOT NULL;"))
+                    conn.execute(text("ALTER TABLE call_turns ADD COLUMN IF NOT EXISTS input_method VARCHAR(16) DEFAULT 'voice' NOT NULL;"))
+                    conn.execute(text("ALTER TABLE whatsapp_recording_dispatches DROP CONSTRAINT IF EXISTS uq_wa_dispatch_session_role;"))
+                    if conn.dialect.name == "postgresql":
+                        conn.execute(text("""
+                            DO $$
+                            BEGIN
+                                IF NOT EXISTS (
+                                    SELECT 1 FROM pg_constraint
+                                    WHERE conname = 'uq_wa_dispatch_session_role_provider'
+                                ) THEN
+                                    ALTER TABLE whatsapp_recording_dispatches
+                                    ADD CONSTRAINT uq_wa_dispatch_session_role_provider
+                                    UNIQUE (call_session_id, recipient_role, provider);
+                                END IF;
+                            END$$;
+                        """))
+                    logger.info("Schema migration: user_profiles, patients, caregivers, call_sessions, call_recordings, and whatsapp_recording_dispatches columns verified.")
                 except Exception as col_err:
                     logger.info(f"Column migration check note: {col_err}")
 
